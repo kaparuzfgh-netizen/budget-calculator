@@ -16,14 +16,14 @@ const PAST = '2000-01-01T00:00:00.000Z';
 const fx: FxResult = { perUsd: { USD: 1, RUB: 90, EUR: 0.9 }, asOf: '2026-10-15', stale: false };
 const getFx = async () => fx;
 
-const uid = async (tg: number, name: string | null = null) => {
-  await access().createUser(tg, name, 'member');
+const uid = async (tg: number) => {
+  await access().createUser(tg, 'member');
   return (await access().findUserByTelegramId(tg))!.id;
 };
-const mkPair = async (capMinor = 60_000_00, ccy = 'USD') => {
-  const a = await uid(1, 'Аня');
-  const b = await uid(2, 'Борис');
-  const hh = await access().createHousehold(a, capMinor, ccy, Math.round((capMinor * 12) / 52));
+const mkPair = async (ccy = 'USD') => {
+  const a = await uid(1);
+  const b = await uid(2);
+  const hh = await access().createHousehold(a, ccy);
   const codeHash = `hash-${hh}`;
   await access().createHouseholdInvite(codeHash, a, hh, FAR);
   return { a, b, hh, codeHash };
@@ -40,27 +40,18 @@ beforeEach(async () => {
 });
 
 describe('households: создание и членство', () => {
-  it('create: owner-мембер, лимиты в БД — enc1:, читаются дешифрованными', async () => {
-    const a = await uid(10, 'А');
-    const hh = await access().createHousehold(a, 50_000_00, 'USD', 11_538_46);
-    const raw = await d1()
-      .prepare('SELECT living_cap_minor, weekly_budget_minor FROM households WHERE id = ?')
-      .bind(hh)
-      .first<{ living_cap_minor: string; weekly_budget_minor: string }>();
-    expect(raw!.living_cap_minor).toMatch(/^enc1:/);
-    expect(raw!.weekly_budget_minor).toMatch(/^enc1:/);
-    const row = await access().householdFor(a);
-    expect(row!.living_cap_minor).toBe(50_000_00);
-    expect(row!.weekly_budget_minor).toBe(11_538_46);
+  it('create: owner-мембер; своего лимита у пары нет', async () => {
+    const a = await uid(10);
+    const hh = await access().createHousehold(a, 'USD');
+    expect((await access().householdFor(a))!.living_cap_minor).toBe(0);
     const members = await access().householdMembers(hh);
     expect(members).toHaveLength(1);
     expect(members[0]!.role).toBe('owner');
-    expect(members[0]!.display_name).toBe('А');
   });
 
   it('redeemHouseholdInvite: второй вступает; код одноразовый; место занято → отказ', async () => {
     const { a, b, codeHash } = await mkPair();
-    const c = await uid(3, 'C');
+    const c = await uid(3);
     expect((await access().redeemHouseholdInvite(codeHash, b, NOW)).redeemed).toBe(true);
     expect((await access().householdFor(b))!.id).toBe((await access().householdFor(a))!.id);
     // код погашен — третий не может ни по этому коду…
@@ -79,28 +70,10 @@ describe('households: создание и членство', () => {
     expect((await access().redeemHouseholdInvite('hash-1', b, NOW)).redeemed).toBe(true);
     // b уже член — второй код не даст вступить в другую пару
     const d = await uid(4);
-    const hh2 = await access().createHousehold(d, 1_000_00, 'USD', 23_076);
+    const hh2 = await access().createHousehold(d, 'USD');
     await access().createHouseholdInvite('hash-3', d, hh2, FAR);
     expect((await access().redeemHouseholdInvite('hash-3', b, NOW)).redeemed).toBe(false);
     expect((await access().householdFor(b))!.id).toBe(hh);
-  });
-
-  it('redeemHouseholdInviteNewUser — atomic: юзер+членство+погашение; при отказе сироты нет', async () => {
-    const { a, hh, codeHash } = await mkPair();
-    const r = await access().redeemHouseholdInviteNewUser(codeHash, 99, 'Пётр', NOW);
-    expect(r.redeemed).toBe(true);
-    const u = (await access().findUserByTelegramId(99))!;
-    expect(u.id).toBe(r.userId);
-    expect(u.display_name).toBe('Пётр'); // enc1: дешифрован по users.id
-    expect((await access().householdFor(u.id))!.id).toBe(hh);
-    expect((await access().householdMembers(hh)).map((m) => m.user_id).sort()).toEqual([a, u.id].sort());
-    // инвайт погашен
-    const inv = await d1().prepare('SELECT used_by, used_at FROM invites WHERE code_hash = ?').bind(codeHash).first<{ used_by: number; used_at: string }>();
-    expect(inv!.used_by).toBe(u.id);
-    // битый код → юзер не остаётся
-    const bad = await access().redeemHouseholdInviteNewUser('no-such', 98, 'X', NOW);
-    expect(bad.redeemed).toBe(false);
-    expect(await access().findUserByTelegramId(98)).toBeFalsy();
   });
 
   it('leave: член уходит — пара живёт; последний уходит — household сносят, чужие пустые не трогаем', async () => {
@@ -142,7 +115,7 @@ describe('households: создание и членство', () => {
 
 describe('householdSummary: агрегаты пары', () => {
   it('неделя: сумма трат двух членов с конвертацией в валюту котла; прошлая неделя не считается', async () => {
-    const { a, b, codeHash } = await mkPair(600_00, 'USD'); // weekly = 13846 (600*12/52)
+    const { a, b, codeHash } = await mkPair('USD');
     expect((await access().redeemHouseholdInvite(codeHash, b, NOW)).redeemed).toBe(true);
     // неделя 2026-10-12..15 (UTC): A тратит 50 USD, B — 9000 RUB (=100 USD) и 9 EUR (=10 USD)
     await scoped(d1(), a).addExpense({ spent_on: '2026-10-14', amount_minor: 50_00, currency: 'USD', note: 'x', source: 'manual', source_key: 'k1' });
@@ -153,28 +126,33 @@ describe('householdSummary: агрегаты пары', () => {
     const s = (await householdSummary(d1(), a, getFx, new Date(NOW)))!;
     expect(s.currency).toBe('USD');
     expect(s.spent_week_minor).toBe(160_00); // 50 + 100 + 10
-    expect(s.week_remaining_minor).toBe(s.weekly_budget_minor - 160_00);
     const me = s.members.find((m) => m.is_me)!;
     const other = s.members.find((m) => !m.is_me)!;
     expect(me.spent_week_minor).toBe(50_00);
     expect(other.spent_week_minor).toBe(110_00);
-    expect(other.name).toBe('Борис');
-    // наружу — только агрегаты: notes/категорий/списков в ответе нет
+    // наружу — только суммы трат: ни лимитов, ни имён, ни строк
     expect(Object.keys(s).sort()).toEqual(
-      ['currency', 'fx_as_of', 'living_cap_minor', 'members', 'spent_week_minor', 'week_over', 'week_remaining_minor', 'weekly_budget_minor'].sort(),
+      ['currency', 'fx_as_of', 'members', 'spent_week_minor'].sort(),
     );
-    expect(Object.keys(s.members[0]!).sort()).toEqual(['is_me', 'name', 'role', 'spent_week_minor', 'user_id'].sort());
+    expect(Object.keys(s.members[0]!).sort()).toEqual(['is_me', 'role', 'spent_week_minor', 'user_id'].sort());
   });
 
-  it('юзер вне пары → null; котёл в EUR — суммы в EUR', async () => {
+  it('юзер вне пары → null; валюта — смотрящего, без профиля — валюта пары', async () => {
     const z = await uid(8);
     expect(await householdSummary(d1(), z, getFx)).toBeNull();
-    const { a, b, codeHash } = await mkPair(90_000, 'EUR'); // weekly = 20769
+    const { a, b, codeHash } = await mkPair('EUR');
     expect((await access().redeemHouseholdInvite(codeHash, b, NOW)).redeemed).toBe(true);
     await scoped(d1(), a).addExpense({ spent_on: '2026-10-15', amount_minor: 90_00, currency: 'USD', note: 'x', source: 'manual', source_key: 'k5' });
     const s = (await householdSummary(d1(), b, getFx, new Date(NOW)))!;
     expect(s.currency).toBe('EUR');
     expect(s.spent_week_minor).toBe(81_00); // 90 USD * 0.9
     expect(s.members.find((m) => m.is_me)!.spent_week_minor).toBe(0);
+    await scoped(d1(), b).upsertProfile({
+      base_currency: 'USD', income_currency: 'USD', living_currency: 'RUB', timezone: 'UTC',
+      income_minor: 0, living_cap_minor: 777_00, weekly_budget_minor: 1, bonus_prepay_share: 0, bonus_dca_share: 0, onboarded_at: 'x',
+    });
+    const r = (await householdSummary(d1(), b, getFx, new Date(NOW)))!;
+    expect(r.currency).toBe('RUB');
+    expect(r.spent_week_minor).toBe(8100_00); // 90 USD * 90
   });
 });

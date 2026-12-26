@@ -67,7 +67,11 @@ export function userDataRepo({ db, userId }: Ctx, r: DataSources) {
         holding_trades: trades.results.map((x) => strip(x as unknown as Record<string, unknown>)),
       };
     },
-    /** /delete_me — все строки пользователя во всех таблицах с user_id (children first). */
+    /**
+     * /delete_me — очистка данных, а НЕ доступа (children first, один batch: всё или ничего).
+     * Остаются: users (только Telegram ID и роль), invites, членство в общем просмотре,
+     * audit_log — это системная история; новое приглашение после очистки не нужно.
+     */
     deleteAllUserData() {
       const tables = [
         'conversation_state',
@@ -86,11 +90,12 @@ export function userDataRepo({ db, userId }: Ctx, r: DataSources) {
         'commitments',
         'profiles',
         'consents',
-        'reminder_log',
-        'audit_log',
       ];
       const stmts = tables.map((t) => db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).bind(userId));
-      stmts.push(db.prepare('DELETE FROM users WHERE id = ?').bind(userId));
+      // kb_removed — отметка интерфейса «старая клавиатура снята», не данные: иначе снимали бы повторно
+      stmts.push(db.prepare("DELETE FROM reminder_log WHERE user_id = ? AND kind != 'kb_removed'").bind(userId));
+      // имя больше не храним; у старых записей стираем
+      stmts.push(db.prepare('UPDATE users SET display_name = NULL WHERE id = ?').bind(userId));
       return db.batch(stmts);
     },
   };

@@ -278,24 +278,11 @@ describe('доступ', () => {
     expect(sent).toEqual([]);
   });
 
-  it('refresh-on-change: смена first_name переписывает display_name (в БД — enc1:)', async () => {
-    await post(msg(150, OWNER_TG, 'привет')); // bootstrap с first_name 'User111'
-    const renamed = msg(151, OWNER_TG, '/id');
-    (renamed.message.from as { first_name: string }).first_name = 'Новое Имя';
-    await post(renamed);
-    const raw = await env.DB
-      .prepare('SELECT display_name FROM users WHERE telegram_id = ?')
-      .bind(OWNER_TG)
-      .first<{ display_name: string }>();
-    expect(raw!.display_name).toMatch(/^enc1:/);
-    expect(raw!.display_name).not.toContain('Новое');
-    const u = await accessRepo(env.DB).findUserByTelegramId(OWNER_TG);
-    expect(u!.display_name).toBe('Новое Имя');
-    // то же имя повторно — апдейт не порождает лишней записи (имя не меняется)
-    const again = msg(152, OWNER_TG, '/id');
-    (again.message.from as { first_name: string }).first_name = 'Новое Имя';
-    await post(again);
-    expect((await accessRepo(env.DB).findUserByTelegramId(OWNER_TG))!.display_name).toBe('Новое Имя');
+  it('имя из Telegram не сохраняется: ни при бутстрапе, ни при следующих апдейтах', async () => {
+    await post(msg(150, OWNER_TG, 'привет'));
+    await post(msg(151, OWNER_TG, '/id'));
+    const raw = await env.DB.prepare('SELECT display_name FROM users WHERE telegram_id = ?').bind(OWNER_TG).first<{ display_name: string | null }>();
+    expect(raw!.display_name).toBeNull();
   });
 
   it('имена пользователей экранируются для HTML', async () => {
@@ -389,47 +376,45 @@ describe('общий бюджет пары (hh_-инвайты)', () => {
       weekly_budget_minor: 13_846_00, bonus_prepay_share: 0, bonus_dca_share: 0,
       onboarded_at: '2026-01-01T00:00:00Z',
     });
-    const hh = await accessRepo(env.DB).createHousehold(owner.id, 60_000_00, 'USD', 13_846_00);
+    const hh = await accessRepo(env.DB).createHousehold(owner.id, 'USD');
     await accessRepo(env.DB).createHouseholdInvite(await sha256Hex(`hh_${code}`), owner.id, hh, '2999-01-01T00:00:00.000Z');
     return { owner, hh };
   }
 
-  it('/start hh_<код> у незнакомца — юзер+членство+погашение атомарно, партнёр уведомлён', async () => {
-    const { owner, hh } = await seedHousehold('aa11bb22cc33dd44');
+  it('/start hh_<код> у незнакомца — в бота не впускает, код не сгорает', async () => {
+    const { hh } = await seedHousehold('aa11bb22cc33dd44');
     await post(msg(601, 884422, '/start hh_aa11bb22cc33dd44'));
-    const u = await accessRepo(env.DB).findUserByTelegramId(884422);
-    expect(u).not.toBeNull();
-    expect((await accessRepo(env.DB).householdFor(u!.id))!.id).toBe(hh);
-    const inv = await env.DB
-      .prepare('SELECT used_by FROM invites WHERE household_id = ?')
-      .bind(hh)
-      .first<{ used_by: number }>();
-    expect(inv!.used_by).toBe(u!.id);
-    // приветствие новичку + уведомление партнёру + онбординг запущен
-    const texts = sent.map((s) => s.text).join(' ');
-    expect(texts).toContain('общем бюджете');
-    expect(sent.some((s) => s.chatId === OWNER_TG)).toBe(true); // партнёр узнал о join
-    void owner;
+    expect(await accessRepo(env.DB).findUserByTelegramId(884422)).toBeFalsy();
+    expect(sent.map((s) => s.chatId)).toEqual([884422]); // владельца не беспокоим
+    expect(sent.at(-1)!.text).toContain('Сначала попросите у владельца приглашение');
+    const inv = await env.DB.prepare('SELECT used_at FROM invites WHERE household_id = ?').bind(hh).first<{ used_at: string | null }>();
+    expect(inv!.used_at).toBeNull();
   });
 
-  it('/start hh_<битый код> — отказ, юзер не создаётся (сироты нет)', async () => {
-    await seedHousehold('cc11bb22cc33dd44');
-    await post(msg(602, 884433, '/start hh_deadbeefdeadbeef'));
-    expect(sent.at(-1)!.text).toContain('недействительно');
-    expect(await accessRepo(env.DB).findUserByTelegramId(884433)).toBeFalsy();
+  it('/start hh_<код> у участника бота — подключается, партнёр уведомлён', async () => {
+    const { hh } = await seedHousehold('aa11bb22cc33dd44');
+    await accessRepo(env.DB).createUser(884422, 'member');
+    const u = (await accessRepo(env.DB).findUserByTelegramId(884422))!;
+    await scoped(env.DB, u.id).upsertProfile({
+      base_currency: 'USD', income_currency: 'USD', living_currency: 'USD', timezone: 'UTC', income_minor: 0,
+      living_cap_minor: 1, weekly_budget_minor: 1, bonus_prepay_share: 0, bonus_dca_share: 0, onboarded_at: 'x',
+    });
+    await post(msg(602, 884422, '/start hh_aa11bb22cc33dd44'));
+    expect((await accessRepo(env.DB).householdFor(u.id))!.id).toBe(hh);
+    expect(sent.some((s) => s.chatId === OWNER_TG && s.text.includes('Партнёр подключился'))).toBe(true);
   });
 
-  it('/start hh_<код> у члена другой пары → «уже в общем бюджете», без join', async () => {
+  it('/start hh_<код> у члена другой пары → «уже в общем просмотре», без join', async () => {
     const { hh } = await seedHousehold('dd22bb22cc33dd44');
     // чужая пара с действующим кодом
-    await accessRepo(env.DB).createUser(555666777, 'Третий', 'member');
+    await accessRepo(env.DB).createUser(555666777, 'member');
     const u3 = (await accessRepo(env.DB).findUserByTelegramId(555666777))!;
-    const hhOther = await accessRepo(env.DB).createHousehold(u3.id, 1_000_00, 'USD', 23_076);
+    const hhOther = await accessRepo(env.DB).createHousehold(u3.id, 'USD');
     const c3 = 'ff44bb22cc33dd44';
     await accessRepo(env.DB).createHouseholdInvite(await sha256Hex(`hh_${c3}`), u3.id, hhOther, '2999-01-01T00:00:00.000Z');
     // owner уже член своей пары — join в чужую отклонён до проверки кода
     await post(msg(603, OWNER_TG, `/start hh_${c3}`));
-    expect(sent.at(-1)!.text).toContain('уже в общем бюджете');
+    expect(sent.at(-1)!.text).toContain('уже в общем просмотре');
     const owner = (await accessRepo(env.DB).findUserByTelegramId(OWNER_TG))!;
     expect((await accessRepo(env.DB).householdFor(owner.id))!.id).toBe(hh);
   });
@@ -437,13 +422,13 @@ describe('общий бюджет пары (hh_-инвайты)', () => {
   it('/family: в паре → статус недели; leave → выход и пустой household сносится', async () => {
     const { hh } = await seedHousehold('bb22bb22cc33dd44');
     await post(msg(604, OWNER_TG, '/family'));
-    expect(sent.at(-1)!.text).toContain('Общий бюджет недели');
+    expect(sent.at(-1)!.text).toContain('Траты за неделю вместе');
     await post(msg(605, OWNER_TG, '/family leave'));
-    expect(sent.at(-1)!.text).toContain('вышли из общего бюджета');
+    expect(sent.at(-1)!.text).toContain('вышли из общего просмотра');
     expect((await env.DB.prepare('SELECT COUNT(*) n FROM households WHERE id = ?').bind(hh).first<{ n: number }>())!.n).toBe(0);
     await post(msg(606, OWNER_TG, '/family'));
     // пары нет → создана новая + ссылка-приглашение с hh_-кодом
-    expect(sent.at(-1)!.text).toContain('Перешли партнёру');
+    expect(sent.at(-1)!.text).toContain('Перешлите ссылку партнёру');
     expect(sent.at(-1)!.text).toContain('start=hh_');
   });
 });

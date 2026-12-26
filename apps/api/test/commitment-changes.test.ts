@@ -4,7 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { accessRepo, scoped } from '../src/db/repo';
 
 const uid = async (tg: number) => {
-  await accessRepo(env.DB).createUser(tg, null, 'member');
+  await accessRepo(env.DB).createUser(tg, 'member');
   return (await accessRepo(env.DB).findUserByTelegramId(tg))!.id;
 };
 const add = async (u: number) => {

@@ -154,17 +154,18 @@ describe('POST /api/tma/auth — верификация initData', () => {
     expect((await verifyJwt(j.token, JWT_SECRET))?.tg_id).toBe(601);
   });
 
-  it('refresh-on-change: свежий first_name из initData переписывает display_name и отдаётся в ответе', async () => {
-    await addUser(640, 'Старое Имя');
+  it('имя отдаётся из initData, но в БД не пишется', async () => {
+    await env.DB.prepare("INSERT INTO users (telegram_id, role) VALUES (640, 'member')").run();
+    const id = (await accessRepo(env.DB).findUserByTelegramId(640))!.id;
+    await scoped(env.DB, id).upsertProfile({
+      base_currency: 'USD', income_currency: 'USD', living_currency: 'USD', timezone: 'UTC', income_minor: 0,
+      living_cap_minor: 1, weekly_budget_minor: 1, bonus_prepay_share: 0, bonus_dca_share: 0, onboarded_at: 'x',
+    });
     const r = await authPost(await makeInitData(640, { user: { id: 640, first_name: 'Свежее Имя' } }));
     expect(r.status).toBe(200);
-    const j = (await r.json()) as { user: { name: string } };
-    expect(j.user.name).toBe('Свежее Имя'); // initData приоритетнее БД
-    const raw = await env.DB
-      .prepare('SELECT display_name FROM users WHERE telegram_id = 640')
-      .first<{ display_name: string }>();
-    expect(raw!.display_name).toMatch(/^enc1:/);
-    expect((await accessRepo(env.DB).findUserByTelegramId(640))!.display_name).toBe('Свежее Имя');
+    expect(((await r.json()) as { user: { name: string } }).user.name).toBe('Свежее Имя');
+    const raw = await env.DB.prepare('SELECT display_name FROM users WHERE telegram_id = 640').first<{ display_name: string | null }>();
+    expect(raw!.display_name).toBeNull();
   });
 
   it('подделанный hash / чужой токен → 401', async () => {
@@ -505,7 +506,7 @@ describe('/api/tma/household — общий бюджет пары', () => {
     expect((await hhReq(tb, 'POST', '/api/tma/household/join', { code: inv.code })).status).toBe(409);
   });
 
-  it('PATCH лимита — weekly = cap×12/52 (enc1:), leave → household исчезает', async () => {
+  it('общего лимита нет (PATCH → 404, в сводке только траты); leave → household исчезает', async () => {
     await addUser(720, 'A');
     await addUser(721, 'B');
     const ta = await tokenFor(720);
@@ -513,19 +514,10 @@ describe('/api/tma/household — общий бюджет пары', () => {
     const inv = (await (await hhReq(ta, 'POST', '/api/tma/household/invite')).json()) as { code: string };
     await hhReq(tb, 'POST', '/api/tma/household/join', { code: inv.code });
 
-    expect((await hhReq(ta, 'PATCH', '/api/tma/household', { living_cap: 1200, living_currency: 'EUR' })).status).toBe(200);
-    const s = (await (await hhReq(tb, 'GET')).json()) as {
-      household: { living_cap_minor: number; weekly_budget_minor: number; currency: string };
-    };
-    expect(s.household.currency).toBe('EUR');
-    expect(s.household.living_cap_minor).toBe(1200_00);
-    expect(s.household.weekly_budget_minor).toBe(Math.round((1200 * 12 * 100) / 52));
-    // в БД — шифртекст
-    const raw = await env.DB.prepare('SELECT living_cap_minor FROM households').first<{ living_cap_minor: string }>();
-    expect(raw!.living_cap_minor).toMatch(/^enc1:/);
-    // валидация
-    expect((await hhReq(ta, 'PATCH', '/api/tma/household', { living_cap: -5, living_currency: 'USD' })).status).toBe(400);
-    expect((await hhReq(ta, 'PATCH', '/api/tma/household', { living_cap: 10 })).status).toBe(400);
+    expect((await hhReq(ta, 'PATCH', '/api/tma/household', { living_cap: 1200, living_currency: 'EUR' })).status).toBe(404);
+    const txt = await (await hhReq(tb, 'GET')).text();
+    expect(txt).toContain('spent_week_minor');
+    expect(txt).not.toMatch(/living_cap|weekly_budget|"name"/);
 
     expect((await hhReq(tb, 'POST', '/api/tma/household/leave')).status).toBe(200);
     expect(((await (await hhReq(tb, 'GET')).json()) as { household: unknown }).household).toBeNull();

@@ -1,5 +1,5 @@
 /**
- * tma/household.ts — общий бюджет пары для Mini App (P2).
+ * tma/household.ts — общий просмотр трат пары для Mini App (P2).
  * Членство проверяется на каждый запрос; наружу — только агрегаты
  * (суммы по людям, итог), строки трат партнёра не отдаются.
  * Приглашение — код-ссылка kind='household' (бот принимает /start hh_<код>).
@@ -20,12 +20,9 @@ import {
   okJson,
   profile,
   repoOf,
-  zAmount,
-  zCcy,
   type TmaContext as C,
 } from './common';
 
-const zCap = z.object({ living_cap: zAmount, living_currency: zCcy });
 const zJoin = z.object({ code: z.string().trim().min(8).max(80) });
 
 /** SHA-256 hex — тот же способ, что в access.ts (код инвайта). */
@@ -63,23 +60,9 @@ export function registerTmaHousehold(
     }
   });
 
-  /** Лимит общего бюджета (правит любой член); weekly = cap×12/52. */
-  app.patch('/api/tma/household', tmaAuth, async (c) => {
-    const v = zCap.safeParse(await c.req.json().catch(() => ({})));
-    if (!v.success) return c.json(bad('living_cap — число > 0, living_currency — код валюты').body, 400);
-    const user = c.get('tmaUser');
-    const access = accessRepo(c.env.DB);
-    const hh = await access.householdFor(user.id);
-    if (!hh) return c.json(err('not_found', 'Нет общего бюджета', 404).body, 404);
-    const capMinor = Math.round(v.data.living_cap * 100);
-    const weeklyMinor = Math.round((v.data.living_cap * 12 * 100) / 52);
-    await access.updateHouseholdCap(hh.id, capMinor, v.data.living_currency, weeklyMinor);
-    return okJson(c, { ok: true });
-  });
-
   /**
-   * Создать инвайт пары: household создаётся лениво (лимит = личный
-   * cap + валюта юзера), код одноразовый, 48 ч. Ответ — ссылка и код
+   * Создать инвайт пары: household создаётся лениво, лимитов
+   * в нём нет (у каждого свой в профиле), код одноразовый, 48 ч. Ответ — ссылка и код
    * для пересылки партнёру (код в тексте — норма: он одноразовый).
    */
   app.post('/api/tma/household/invite', tmaAuth, async (c) => {
@@ -88,15 +71,13 @@ export function registerTmaHousehold(
     const user = c.get('tmaUser');
     const access = accessRepo(c.env.DB);
     if (await access.householdFor(user.id)) {
-      return c.json(err('conflict', 'Вы уже в общем бюджете', 409).body, 409);
+      return c.json(err('conflict', 'Вы уже в общем просмотре', 409).body, 409);
     }
     const nowIso = new Date().toISOString();
     if ((await access.countActiveInvites(user.id, nowIso)) >= 10) {
       return c.json(err('validation', 'Лимит активных приглашений', 400).body, 400);
     }
-    const capMinor = p.living_cap_minor ?? 0;
-    const weeklyMinor = p.weekly_budget_minor ?? Math.round((capMinor * 12) / 52);
-    const hhId = await access.createHousehold(user.id, capMinor, p.living_currency ?? 'USD', weeklyMinor);
+    const hhId = await access.createHousehold(user.id, p.living_currency ?? 'USD');
     await access.audit('household_created', user.id, { household_id: hhId });
     const code = newInviteCode();
     const expiresAt = new Date(Date.now() + INVITE_TTL_MS).toISOString();
@@ -115,7 +96,7 @@ export function registerTmaHousehold(
     const user = c.get('tmaUser');
     const access = accessRepo(c.env.DB);
     if (await access.householdFor(user.id)) {
-      return c.json(err('conflict', 'Вы уже в общем бюджете', 409).body, 409);
+      return c.json(err('conflict', 'Вы уже в общем просмотре', 409).body, 409);
     }
     const r = await access.redeemHouseholdInvite(await sha256Hex(`hh_${code}`), user.id, new Date().toISOString());
     if (!r.redeemed) {
@@ -131,7 +112,7 @@ export function registerTmaHousehold(
     const user = c.get('tmaUser');
     const access = accessRepo(c.env.DB);
     const left = await access.leaveHousehold(user.id);
-    if (left === null) return c.json(err('not_found', 'Нет общего бюджета', 404).body, 404);
+    if (left === null) return c.json(err('not_found', 'Нет общего просмотра', 404).body, 404);
     await access.audit('household_left', user.id);
     return okJson(c, { ok: true });
   });

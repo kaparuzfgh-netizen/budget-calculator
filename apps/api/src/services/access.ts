@@ -552,7 +552,7 @@ export async function handleMessage(msg: IncomingMessage, deps: AccessDeps): Pro
 
   if (!user) {
     if (ownerSet && String(msg.fromId) === ownerId) {
-      const r = await repo.createUser(msg.fromId, msg.firstName, 'owner');
+      const r = await repo.createUser(msg.fromId, 'owner');
       const uid = Number(r.meta.last_row_id);
       await repo.audit('owner_bootstrap', uid);
       const stg = tgWithKeyboardMigration(scoped(deps.db, uid), tg);
@@ -564,9 +564,9 @@ export async function handleMessage(msg: IncomingMessage, deps: AccessDeps): Pro
     const m = START_RE.exec(msg.text);
     const code = m?.[1];
     if (code) {
-      // hh_<код> — инвайт в общий бюджет пары (создаёт юзера + членство)
+      // hh_<код> связывает двух уже допущенных людей; в бота впускает только /invite
       if (code.startsWith('hh_')) {
-        await redeemHouseholdNewUser(msg, code.slice(3), deps, repo);
+        await send(TEXT.familyNeedAccess);
         return;
       }
       await redeemInvite(msg, code, deps, repo);
@@ -581,7 +581,6 @@ export async function handleMessage(msg: IncomingMessage, deps: AccessDeps): Pro
     }
     return; // незнакомец без кода — тишина
   }
-  await repo.refreshDisplayName(user, msg.firstName); // имя в TG меняется — refresh-on-change
   await knownUser(msg, user, deps);
 }
 
@@ -603,7 +602,6 @@ export async function handleCallback(
   const user = await repo.findUserByTelegramId(cb.fromId);
   await deps.telegram.answerCallbackQuery(cb.id);
   if (!user) return; // незнакомец — молча
-  await repo.refreshDisplayName(user, cb.firstName);
   const r = scoped(deps.db, user.id);
   // исходящие тексты из callback-ветки — тоже через kb-миграцию
   deps = { ...deps, telegram: tgWithKeyboardMigration(r, deps.telegram) };
@@ -758,7 +756,7 @@ async function redeemInvite(msg: IncomingMessage, code: string, deps: AccessDeps
   let r: { redeemed: boolean; userId: number } | undefined;
   for (let attempt = 0; attempt < 3 && !r; attempt++) {
     try {
-      r = await repo.redeemInvite(codeHash, msg.fromId, msg.firstName, new Date().toISOString());
+      r = await repo.redeemInvite(codeHash, msg.fromId, new Date().toISOString());
     } catch (e) {
       if (!/locked|busy/i.test(String(e)) || attempt === 2) throw e;
       await new Promise((res) => setTimeout(res, 30 * (attempt + 1)));
@@ -796,7 +794,7 @@ async function familyCmd(msg: IncomingMessage, user: UserRow, deps: AccessDeps) 
     await repo.audit('household_left', user.id);
     await tg.sendMessage(msg.chatId, TEXT.familyLeft);
     const other = members.find((m) => m.user_id !== user.id);
-    if (other) await tg.sendMessage(other.telegram_id, TEXT.familyLeftPartner(user.display_name));
+    if (other) await tg.sendMessage(other.telegram_id, TEXT.familyLeftPartner);
     return;
   }
 
@@ -806,12 +804,8 @@ async function familyCmd(msg: IncomingMessage, user: UserRow, deps: AccessDeps) 
       await tg.sendMessage(msg.chatId, TEXT.inviteLimit);
       return;
     }
-    // лимит по умолчанию — личный living_cap партнёра-создателя
     const prof = await scoped(deps.db, user.id).getProfile();
-    const capMinor = prof?.living_cap_minor ?? 0;
-    const ccy = prof?.living_currency ?? 'USD';
-    const weeklyMinor = prof?.weekly_budget_minor ?? Math.round((capMinor * 12) / 52);
-    const hhId = await repo.createHousehold(user.id, capMinor, ccy, weeklyMinor);
+    const hhId = await repo.createHousehold(user.id, prof?.living_currency ?? 'USD');
     const code = `hh_${newInviteCode()}`;
     const expiresAt = new Date(now.getTime() + INVITE_TTL_MS).toISOString();
     await repo.createHouseholdInvite(await sha256Hex(code), user.id, hhId, expiresAt);
@@ -821,7 +815,7 @@ async function familyCmd(msg: IncomingMessage, user: UserRow, deps: AccessDeps) 
     return;
   }
 
-  // статус: недельная строка «потрачено / лимит» + месячный лимит
+  // статус: суммарные траты недели, без лимитов
   const fmt = (minor: number, ccy: string) => fmtMoney(minor / 100, ccy);
   try {
     const s = await householdSummary(deps.db, user.id, fxAdapter(deps).get, deps.now ?? new Date());
@@ -829,9 +823,9 @@ async function familyCmd(msg: IncomingMessage, user: UserRow, deps: AccessDeps) 
       await tg.sendMessage(msg.chatId, TEXT.familyNoPair);
       return;
     }
-    await tg.sendMessage(msg.chatId, TEXT.familyStatus(householdLine(s, fmt), fmt(s.living_cap_minor, s.currency)));
+    await tg.sendMessage(msg.chatId, TEXT.familyStatus(householdLine(s, fmt)));
   } catch {
-    await tg.sendMessage(msg.chatId, TEXT.familyStatus(fmt(existing.weekly_budget_minor, existing.living_currency), fmt(existing.living_cap_minor, existing.living_currency)));
+    await tg.sendMessage(msg.chatId, 'Курсы валют сейчас недоступны — попробуйте /family чуть позже.');
   }
 }
 
@@ -853,42 +847,6 @@ async function joinHouseholdCmd(msg: IncomingMessage, user: UserRow, code: strin
   const hh = await repo.householdFor(user.id);
   const members = hh ? await repo.householdMembers(hh.id) : [];
   const other = members.find((m) => m.user_id !== user.id);
-  await tg.sendMessage(msg.chatId, TEXT.familyJoined(other?.display_name ?? null));
-  if (other) await tg.sendMessage(other.telegram_id, TEXT.familyJoinedPartner(user.display_name));
-}
-
-/** /start hh_<код> у незнакомца — atomic: юзер + членство + погашение. */
-async function redeemHouseholdNewUser(
-  msg: IncomingMessage,
-  code: string,
-  deps: AccessDeps,
-  repo: ReturnType<typeof accessRepo>,
-) {
-  const tg = deps.telegram;
-  const codeHash = await sha256Hex(`hh_${code}`);
-  let r: { redeemed: boolean; userId: number } | undefined;
-  for (let attempt = 0; attempt < 3 && !r; attempt++) {
-    try {
-      r = await repo.redeemHouseholdInviteNewUser(codeHash, msg.fromId, msg.firstName, new Date().toISOString());
-    } catch (e) {
-      if (!/locked|busy/i.test(String(e)) || attempt === 2) throw e;
-      await new Promise((res) => setTimeout(res, 30 * (attempt + 1)));
-    }
-  }
-  const res = r!;
-  if (!res.redeemed) {
-    await repo.audit('household_join_failed', null);
-    await tg.sendMessage(msg.chatId, TEXT.familyInvalid);
-    return;
-  }
-  await repo.audit('household_joined', res.userId);
-  const created = await repo.findUserByTelegramId(msg.fromId);
-  if (!created) return;
-  const hh = await repo.householdFor(created.id);
-  const members = hh ? await repo.householdMembers(hh.id) : [];
-  const other = members.find((m) => m.user_id !== created.id);
-  const stg = tgWithKeyboardMigration(scoped(deps.db, created.id), tg);
-  await stg.sendMessage(msg.chatId, TEXT.familyJoined(other?.display_name ?? null));
-  if (other) await tg.sendMessage(other.telegram_id, TEXT.familyJoinedPartner(msg.firstName));
-  await applyOnboarding(startOnboarding(), msg, created, { ...deps, telegram: stg });
+  await tg.sendMessage(msg.chatId, TEXT.familyJoined);
+  if (other) await tg.sendMessage(other.telegram_id, TEXT.familyJoinedPartner);
 }

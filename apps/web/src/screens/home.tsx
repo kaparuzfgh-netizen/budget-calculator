@@ -481,33 +481,26 @@ export function HomeScreen({ api, nav, onFatal, name, tempo }: ScreenProps & { n
       {pair && (
         <>
           <h2 class={`${headCls} mt-6`}>
-            <Users size={16} strokeWidth={1.5} /> Общий бюджет
-            <Info title="Бюджет на двоих">
+            <Users size={16} strokeWidth={1.5} /> Общие траты
+            <Info title="Траты на двоих">
               <p>
-                Общий недельный лимит пары — траты обоих считаются вместе.
-                Лимит меняется в профиле → «Семья». Траты партнёра видны
-                только суммой, без деталей.
+                Сколько вы с партнёром потратили за неделю вместе. Это только
+                просмотр: лимит у каждого свой, партнёр его не видит. Отдельные
+                траты друг друга тоже не видны.
               </p>
             </Info>
           </h2>
           <div class={`${cardCls} mt-2`}>
             <div class={rowCls}>
               <span class={mutedCls}>Неделя</span>
-              <b class={pair.week_over ? 'text-red-400' : ''}>
-                {fmtMinor(pair.spent_week_minor, pair.currency)} / {fmtMinor(pair.weekly_budget_minor, pair.currency)}
-              </b>
+              <b>{fmtMinor(pair.spent_week_minor, pair.currency)}</b>
             </div>
-            <BudgetBar share={pair.weekly_budget_minor > 0 ? pair.spent_week_minor / pair.weekly_budget_minor : 0} />
             {pair.members.map((mem) => (
               <div key={mem.user_id} class={`${rowCls} mt-2`}>
-                <span class={mutedCls}>{mem.is_me ? 'Вы' : (mem.name ?? 'Партнёр')}</span>
+                <span class={mutedCls}>{mem.is_me ? 'Вы' : 'Партнёр'}</span>
                 <span>{fmtMinor(mem.spent_week_minor, pair.currency)}</span>
               </div>
             ))}
-            <div class={`${rowCls} mt-2`}>
-              <span class={mutedCls}>Лимит месяца</span>
-              <span>{fmtMinor(pair.living_cap_minor, pair.currency)}</span>
-            </div>
             {pair.fx_note && <p class="mt-1.5 text-[12px] text-amber-400">{pair.fx_note}</p>}
           </div>
         </>

@@ -5,7 +5,8 @@ import { env } from 'cloudflare:workers';
 import { createRouter } from '../src/http/router';
 import type { TelegramClient } from '../src/telegram/client';
 import type { FxProvider } from '../src/fx/provider';
-import { scoped } from '../src/db/repo';
+import { accessRepo, scoped } from '../src/db/repo';
+import { householdSummary } from '../src/services/household';
 import { monthInTz } from '../src/bot/parse';
 
 const SECRET = 's3';
@@ -35,7 +36,7 @@ const cb = (id: number, data: string) =>
 beforeAll(() => applyD1Migrations(env.DB, env.TEST_MIGRATIONS));
 beforeEach(async () => {
   sent.length = 0; docs.length = 0;
-  for (const t of ['conversation_state', 'loan_events', 'loans', 'debt_events', 'debts', 'income_entries', 'weekly_expenses', 'categories', 'commitment_changes', 'commitment_payments', 'commitments', 'profiles', 'consents', 'reminder_log', 'audit_log', 'processed_updates', 'invites', 'exchanges', 'users'])
+  for (const t of ['conversation_state', 'loan_events', 'loans', 'debt_events', 'debts', 'income_entries', 'weekly_expenses', 'categories', 'commitment_changes', 'commitment_payments', 'commitments', 'profiles', 'consents', 'reminder_log', 'audit_log', 'processed_updates', 'invites', 'household_members', 'households', 'exchanges', 'users'])
     await env.DB.prepare(`DELETE FROM ${t}`).run();
 });
 async function onboarded(tgId: number) {
@@ -48,9 +49,9 @@ async function onboarded(tgId: number) {
   });
   return uid;
 }
-/** Таблицы с колонкой user_id (PRAGMA/sqlite_master в workerd D1 запрещены — список статичен по миграциям). */
+/** Таблицы с данными пользователя; audit_log и kb_removed в reminder_log остаются (системное) (PRAGMA/sqlite_master в workerd D1 запрещены — список статичен по миграциям). */
 function userIdTables(): string[] {
-  return ['consents', 'audit_log', 'profiles', 'commitments', 'commitment_changes', 'commitment_payments', 'weekly_expenses', 'categories', 'income_entries', 'debts', 'debt_events', 'loans', 'loan_events', 'exchanges', 'conversation_state', 'reminder_log', 'holdings', 'holding_trades'];
+  return ['consents', 'profiles', 'commitments', 'commitment_changes', 'commitment_payments', 'weekly_expenses', 'categories', 'income_entries', 'debts', 'debt_events', 'loans', 'loan_events', 'exchanges', 'conversation_state', 'holdings', 'holding_trades'];
 }
 
 describe('/export', () => {
@@ -164,11 +165,82 @@ describe('/delete_me', () => {
       const n = await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE user_id = ?`).bind(uidB).first<{ n: number }>();
       expect(n!.n, `${t}: юзер B задет`).toBeGreaterThan(0);
     }
-    expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM users WHERE id=?').bind(uidA).first<{n:number}>())!.n).toBe(0);
-    // повтор/stale: юзера нет → callback молча игнорируется
+    const rem = await env.DB.prepare("SELECT COUNT(*) AS n FROM reminder_log WHERE user_id = ? AND kind != 'kb_removed'").bind(uidA).first<{ n: number }>();
+    expect(rem!.n).toBe(0);
+    // доступ остаётся: только Telegram ID и роль
+    const uA = await env.DB.prepare('SELECT telegram_id, display_name FROM users WHERE id=?').bind(uidA).first<{ telegram_id: number; display_name: string | null }>();
+    expect(uA).toEqual({ telegram_id: 710010, display_name: null });
+    // повтор/stale: экрана подтверждения уже нет → callback молча игнорируется
     const n = sent.length;
     await cb(710010, 'pf:del:yes');
     expect(sent.length).toBe(n);
+  });
+});
+
+describe('/delete_me — доступ и приглашения сохраняются', () => {
+  const FUTURE = '2099-01-01T00:00:00.000Z';
+  const NOW = '2026-12-26T00:00:00.000Z';
+  const access = accessRepo(env.DB);
+  const wipe = async (tgId: number) => {
+    await msg(tgId, '/delete_me');
+    await cb(tgId, 'pf:del:yes');
+  };
+  const profileOf = (uid: number) =>
+    scoped(env.DB, uid).upsertProfile({
+      base_currency: 'USD', income_currency: 'EUR', living_currency: 'RUB', timezone: 'UTC',
+      income_minor: 1, living_cap_minor: 1, weekly_budget_minor: 1,
+      bonus_prepay_share: 0, bonus_dca_share: 0, onboarded_at: 'x',
+    });
+
+  it('пригласивший и приглашённый очищают данные → приглашения целы, оба входят по /start без кода', async () => {
+    const owner = await onboarded(710030);
+    await access.createInvite('h-used', owner, FUTURE);
+    await access.createInvite('h-free', owner, FUTURE);
+    const { redeemed, userId } = await access.redeemInvite('h-used', 710031, NOW);
+    expect(redeemed).toBe(true);
+    await profileOf(userId);
+    const invites = async () => (await env.DB.prepare('SELECT * FROM invites ORDER BY id').all()).results;
+    const before = await invites();
+    for (const [tgId, uid] of [[710030, owner], [710031, userId]] as const) {
+      await wipe(tgId);
+      expect(sent.at(-1)!.text).toContain('Данные удалены');
+      expect(await scoped(env.DB, uid).getProfile()).toBeNull();
+      const n = sent.length;
+      await msg(tgId, '/start');
+      expect(sent.length).toBeGreaterThan(n); // мастер настройки, а не тишина
+      expect((await scoped(env.DB, uid).getConversation())!.step).toBe('terms');
+    }
+    expect(await invites()).toEqual(before);
+  });
+
+  it('общий просмотр остаётся: у партнёра всё на месте, у очистившего — ноль', async () => {
+    const a = await onboarded(710034);
+    const b = await onboarded(710035);
+    const hh = await access.createHousehold(a, 'USD');
+    await access.createHouseholdInvite('h-hh', a, hh, FUTURE);
+    expect((await access.redeemHouseholdInvite('h-hh', b, NOW)).redeemed).toBe(true);
+    for (const u of [a, b])
+      await scoped(env.DB, u).addExpense({ spent_on: '2026-12-25', amount_minor: 500, currency: 'USD', note: 'x', source: 'manual', source_key: `k${u}` });
+    await wipe(710034);
+    const s = (await householdSummary(env.DB, b, async () => ({ perUsd: { USD: 1, RUB: 1 }, asOf: 'x', stale: false }), new Date(NOW)))!;
+    expect(s.members).toHaveLength(2);
+    expect(s.members.find((m) => m.user_id === a)!.spent_week_minor).toBe(0);
+    expect(s.members.find((m) => m.is_me)!.spent_week_minor).toBe(500);
+  });
+
+  it('сбой удаления → «Не удалось», а не «Данные удалены»; данные на месте', async () => {
+    const uid = await onboarded(710038);
+    // посторонняя ссылка, о которой удаление не знает, откатывает весь batch
+    await env.DB.prepare('CREATE TABLE fk_probe (uid INTEGER REFERENCES profiles(user_id))').run();
+    try {
+      await env.DB.prepare('INSERT INTO fk_probe VALUES (?)').bind(uid).run();
+      await wipe(710038);
+      expect(sent.some((m) => m.text.includes('Данные удалены'))).toBe(false);
+      expect(sent.at(-1)!.text).toContain('Не удалось удалить');
+      expect(await scoped(env.DB, uid).getProfile()).not.toBeNull();
+    } finally {
+      await env.DB.prepare('DROP TABLE fk_probe').run();
+    }
   });
 });
 

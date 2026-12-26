@@ -663,21 +663,16 @@ export interface Upcoming {
   currency_hint: string;
   items: UpcomingItem[];
 }
-// ── общий бюджет пары ──
+// ── общий просмотр трат пары (без лимитов) ──
 export interface HouseholdMemberSpend {
   user_id: number;
-  name: string | null;
   role: 'owner' | 'member';
   is_me: boolean;
   spent_week_minor: number;
 }
 export interface HouseholdSummary {
   currency: string;
-  living_cap_minor: number;
-  weekly_budget_minor: number;
   spent_week_minor: number;
-  week_remaining_minor: number;
-  week_over: boolean;
   members: HouseholdMemberSpend[];
   fx_as_of: string;
   fx_note?: string;

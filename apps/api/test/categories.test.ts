@@ -97,7 +97,7 @@ const api = (path: string, opts: { method?: string; body?: unknown; token?: stri
 const last = () => sent.at(-1)!.text;
 
 async function user(tgId: number) {
-  await accessRepo(env.DB).createUser(tgId, 'U', 'member');
+  await accessRepo(env.DB).createUser(tgId, 'member');
   const uid = (await accessRepo(env.DB).findUserByTelegramId(tgId))!.id;
   await scoped(env.DB, uid).upsertProfile({
     base_currency: 'USD',

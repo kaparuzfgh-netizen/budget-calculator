@@ -172,7 +172,7 @@ JWT; невалидный JWT → 401 на любом `/api/tma/*`; токено
 | `commitment_payments` | 0010 | Журнал оплат платежей (manual/auto — автопроводка cron'ом) |
 | `commitment_changes` | 0021 | История изменений платежа «было → стало» (name/amount/currency/due_day/active/cadence), append-only; `old_val`/`new_val` — `enc1:`; пишется в `patchCommitment` |
 | `exchanges` | 0013 | Журнал обменов валют: `rate`/`market_rate` в единицах to за 1 from |
-| `households` | 0020 | Общий бюджет пары: единый недельный лимит (`enc1:`, ключ от `households.id`) |
+| `households` | 0020 | Общий просмотр трат пары; колонки лимита не используются (у каждого свой в `profiles`) |
 | `household_members` | 0020 | Члены пары (≤2, юзер — максимум в одном), роль owner/member |
 | `categories` | 0014 | Категории трат: пресеты (`preset_key`) + свои, `archived`, `sort`; `weekly_expenses.category_id`, `income_entries.received_on` |
 | `holdings` | 0023, 0024, 0025, 0026 | Ручной инвест-портфель (T3a): вид `deposit`/`bond`/`crypto`/`stock`/`other`; `name`, `ticker`, `quantity`, `avg_price` (legacy), `invested` (0025, «потрачено всего», у старых строк NULL → quantity × avg_price при чтении), `price`, `amount_minor`, `rate`, `note` — `enc1:`; `currency`, `price_on`, `opened_on`, `matures_on` — plaintext; `auto_price` (0024, флаг «брать автоцену», DEFAULT 1) — plaintext; `source_key` (`tma:<client_id>`) — идемпотентность создания; не больше 50 позиций на пользователя. Журнал (0026): `realized_minor` (`enc1:`, кэш свёртки), `closed_on` (дата полной продажи, plaintext), `hidden` (DEFAULT 0), `trade_rev` (версия CAS) |

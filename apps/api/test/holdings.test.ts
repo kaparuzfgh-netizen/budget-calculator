@@ -287,7 +287,7 @@ describe('export / delete_me / household', () => {
     const b = await user(61);
     await post(a.token, { kind: 'deposit', name: 'СекретныйВклад', currency: 'USD', amount: 777123 });
     const acc = accessRepo(env.DB);
-    const hh = await acc.createHousehold(a.uid, 60_000_00, 'USD', 1_153_846);
+    const hh = await acc.createHousehold(a.uid, 'USD');
     await acc.createHouseholdInvite('hh-hash', a.uid, hh, '2999-01-01T00:00:00.000Z');
     expect((await acc.redeemHouseholdInvite('hh-hash', b.uid, '2026-10-15T12:00:00.000Z')).redeemed).toBe(true);
     const r = await api('/api/tma/household', { token: b.token });

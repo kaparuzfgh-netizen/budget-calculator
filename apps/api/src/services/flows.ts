@@ -299,10 +299,15 @@ async function runPfEffects(
         await tg.sendDocument(msg.chatId, `budget-export-${today}.json`, JSON.stringify(data, null, 2));
       }
     } else if (e.kind === 'delete_me') {
-      // прощальное сообщение — ДО удаления: kb-миграция внутри sendMessage
-      // писала бы claim в reminder_log уже удалённого пользователя
-      await tg.sendMessage(msg.chatId, 'Данные удалены. Если понадоблюсь снова — /start.');
-      await repo.deleteAllUserData(); // batch: все таблицы с user_id + users
+      try {
+        await repo.deleteAllUserData(); // batch: всё или ничего
+      } catch {
+        console.error(`delete_me: update ${msg.updateId} failed (db)`);
+        await tg.sendMessage(msg.chatId, 'Не удалось удалить данные — они остались на месте. Попробуйте позже: /delete_me');
+        continue;
+      }
+      // подтверждаем только ПОСЛЕ удаления
+      await tg.sendMessage(msg.chatId, 'Данные удалены. Доступ к боту остался — /start, чтобы настроить всё заново.');
     } else if (e.kind === 'checkCcy') {
       try {
         await fxAdapter(deps).get([e.code]);
