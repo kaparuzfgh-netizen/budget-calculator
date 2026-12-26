@@ -47,6 +47,22 @@ export interface FxSignal {
   text: string;
 }
 
+/** «Как сейчас» — курс против прошлых дней (T12), в дополнение к полугодовой модели. */
+export interface FxNow {
+  /** Дата последнего курса — курсы дневные, не биржевые «в моменте». */
+  as_of: string;
+  /** Изменение к курсу N дней назад, %; null — истории на ту дату нет. */
+  changes: { days: number; pct: number | null }[];
+  min30: number;
+  max30: number;
+  /** Место курса среди последних 30 дней, 0..100. */
+  pct30: number;
+  verdict: 'good' | 'ok' | 'bad';
+  text: string;
+  /** Повод для пуша: лучший курс месяца и заметный рост за неделю. */
+  local_high: boolean;
+}
+
 export interface FxAction {
   key: string;
   label: string;
@@ -66,6 +82,9 @@ export interface FxAction {
   forecast7d: FxForecast;
   forecast30d: FxForecast;
   series: number[];
+  now: FxNow;
+  /** Курс низкий за полгода → обратный обмен выгоднее обычного; иначе null. */
+  reverse_hint: string | null;
 }
 
 /** Кросс-курс a×b по совпадающим датам (напр. EURKGS = EURUSD × USDKGS). */
@@ -205,6 +224,52 @@ export function signal_(st: {
   return { signal: 'hold', text: 'Низкий диапазон — отложите (кроме регулярных платежей)' };
 }
 
+/** Меньше этого размаха (0,5%) — курс «стоит»: советы и пуши о нём были бы шумом. */
+export const FLAT_REL = 0.005;
+const daysBefore = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) - n * 86400_000).toISOString().slice(0, 10);
+
+/** Последняя точка не позже даты (серия отсортирована по возрастанию). */
+function lastOnOrBefore(series: FxPoint[], iso: string): FxPoint | undefined {
+  for (let i = series.length - 1; i >= 0; i--) if (series[i]!.date <= iso) return series[i];
+  return undefined;
+}
+
+/**
+ * Сравнение последнего курса с прошлыми днями. Опорная точка — последняя
+ * НЕ ПОЗЖЕ нужной даты (в серии бывают пропуски, индекс ≠ день).
+ * percentile180 — из stats_, чтобы вывод не спорил с полугодовой картиной.
+ */
+export function compare_(series: FxPoint[], percentile180: number): FxNow {
+  const last = series[series.length - 1]!;
+  const cur = last.v;
+  const changes = [1, 7, 30, 90].map((days) => {
+    const ref = lastOnOrBefore(series, daysBefore(last.date, days));
+    return { days, pct: ref && ref.v > 0 ? Math.round((cur / ref.v - 1) * 1000) / 10 : null };
+  });
+  const from = daysBefore(last.date, 30);
+  const month = series.filter((p) => p.date > from).map((p) => p.v);
+  const min30 = Math.min(...month);
+  const max30 = Math.max(...month);
+  const pct30 = Math.round((100 * month.filter((v) => v <= cur).length) / month.length);
+  const base = { as_of: last.date, changes, min30, max30, pct30 };
+  const out = (verdict: FxNow['verdict'], text: string, local_high = false): FxNow => ({ ...base, verdict, text, local_high });
+
+  if ((max30 - min30) / cur < FLAT_REL) return out('ok', 'Курс месяц почти стоит на месте — день обмена не важен');
+  if (pct30 >= 80) {
+    const week = lastOnOrBefore(series, daysBefore(last.date, 7));
+    const local = pct30 >= 95 && week !== undefined && cur / week.v - 1 >= FLAT_REL;
+    return percentile180 >= 70
+      ? out('good', 'Высокий и за месяц, и за полгода — хороший момент менять', local)
+      : out('good', 'Один из лучших за месяц — если обмен нужен, момент удачный. Но за полгода курс бывал выше', local);
+  }
+  if (pct30 <= 20) {
+    return percentile180 >= 70
+      ? out('ok', 'Для этого месяца низковат, но за полгода всё ещё высокий')
+      : out('bad', 'Один из худших за месяц — если не срочно, можно подождать');
+  }
+  return out('ok', 'Обычный курс для этого месяца');
+}
+
 /** stats_ + signal_ + метаданные пары → карточка; < 30 точек → null. */
 export function makeAction_(series: FxPoint[], key: string, label: string, purpose: string, emoji: string): FxAction | null {
   const st = stats_(series);
@@ -229,5 +294,8 @@ export function makeAction_(series: FxPoint[], key: string, label: string, purpo
     forecast7d: st.forecast7d,
     forecast30d: st.forecast30d,
     series: st.series,
+    now: compare_(series, st.percentile),
+    reverse_hint:
+      st.percentile <= 30 ? `Обратный обмен ${label.split('→').map((s) => s.trim()).reverse().join(' → ')} сейчас выгоднее обычного` : null,
   };
 }

@@ -8,6 +8,7 @@ import type {
   CategoriesList,
   CommitmentsList,
   ExpensesList,
+  FxScreenData,
   IncomeList,
   Overview,
   PlanData,
@@ -242,3 +243,128 @@ export function tempoWeek(pace: 'low' | 'ok' | 'over', day = 18): WeekStatus {
     daily_allowance_minor: Math.max(0, Math.round((cap - spent) / Math.max(1, dim - today))),
   };
 }
+
+/** «Курсы» — снимок реальных курсов Frankfurter: низкий и обычный. */
+export const FX: FxScreenData = {
+  "analysis": {
+    "ok": true,
+    "generated_at": "2026-12-26 12:00",
+    "actions": [
+      {
+        "key": "eur_kgs",
+        "label": "EUR → KGS",
+        "purpose": "повседневные",
+        "emoji": "🛒",
+        "current": 93.53,
+        "digits": 2,
+        "min": 93.5,
+        "max": 102.12,
+        "percentile": 2,
+        "rsi14": 8,
+        "change30d_pct": -2.5,
+        "vol30d_pct": 0.78,
+        "trend_up": false,
+        "signal": "hold",
+        "signal_text": "Низкий диапазон — отложите (кроме регулярных платежей)",
+        "forecast7d": {
+          "low": 92.5619,
+          "mid": 92.9141,
+          "high": 93.2664
+        },
+        "forecast30d": {
+          "low": 90.1612,
+          "mid": 90.8905,
+          "high": 91.6197
+        },
+        "series": [],
+        "now": {
+          "as_of": "2026-12-26",
+          "changes": [
+            {
+              "days": 1,
+              "pct": 0
+            },
+            {
+              "days": 7,
+              "pct": -0.1
+            },
+            {
+              "days": 30,
+              "pct": -2.5
+            },
+            {
+              "days": 90,
+              "pct": -6.2
+            }
+          ],
+          "min30": 93.5,
+          "max30": 95.88,
+          "pct30": 13,
+          "verdict": "bad",
+          "text": "Один из худших за месяц — если не срочно, можно подождать",
+          "local_high": false
+        },
+        "reverse_hint": "Обратный обмен KGS → EUR сейчас выгоднее обычного"
+      },
+      {
+        "key": "usd_rub",
+        "label": "USD → RUB",
+        "purpose": "платежи по кредитам",
+        "emoji": "🏦",
+        "current": 84.73,
+        "digits": 2,
+        "min": 71.12,
+        "max": 86.98,
+        "percentile": 87,
+        "rsi14": 55,
+        "change30d_pct": 0.4,
+        "vol30d_pct": 1.97,
+        "trend_up": false,
+        "signal": "split",
+        "signal_text": "Нейтрально (боковик) — меняйте частями 50/50",
+        "forecast7d": {
+          "low": 84.0648,
+          "mid": 84.8717,
+          "high": 85.6785
+        },
+        "forecast30d": {
+          "low": 83.6668,
+          "mid": 85.3371,
+          "high": 87.0075
+        },
+        "series": [],
+        "now": {
+          "as_of": "2026-10-12",
+          "changes": [
+            {
+              "days": 1,
+              "pct": -0.4
+            },
+            {
+              "days": 7,
+              "pct": 0.8
+            },
+            {
+              "days": 30,
+              "pct": 0.4
+            },
+            {
+              "days": 90,
+              "pct": 10.1
+            }
+          ],
+          "min30": 83.51,
+          "max30": 85.48,
+          "pct30": 77,
+          "verdict": "ok",
+          "text": "Обычный курс для этого месяца",
+          "local_high": false
+        },
+        "reverse_hint": null
+      }
+    ],
+    "skipped": [],
+    "disclaimer": "Статистическая модель. Не является инвестиционной рекомендацией."
+  },
+  "exchanges": []
+};

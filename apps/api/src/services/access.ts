@@ -501,7 +501,7 @@ async function knownUser(msg: IncomingMessage, user: UserRow, deps: AccessDeps):
     await runInvest(msg.chatId, tg, repo, fx, today, makePriceSources(deps.db, deps.prices ?? { coingecko: null, moex: null }, deps.now ?? new Date()));
     return;
   }
-  if (CMD('fx').test(cmd)) {
+  if (CMD('fx').test(cmd) || CMD('now').test(cmd)) {
     await openHub(FX_FLOW, 'FX_HUB', msg, repo, deps);
     return;
   }

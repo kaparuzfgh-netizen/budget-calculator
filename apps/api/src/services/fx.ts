@@ -6,16 +6,17 @@
  * один запрос Frankfurter на пару (прямой base=from, иначе кросс через USD),
  * статистика — чистый domain/fx.ts. Кэша анализа нет: считается по запросу.
  *
- * Алерты (cron, см. runReminders): перцентиль ≥ 85 → «выгодное окно»,
- * ≤ 15 → «нижняя зона», кулдаун — одна ISO-неделя на пару и тип через
- * claimReminder('fx', '<key>:<kind>:<isoWeek>').
+ * Алерты (cron, см. runReminders): перцентиль ≥ 85 → «выгодное окно», иначе
+ * лучший курс месяца → local (оба — раз в ISO-неделю на пару, ключ
+ * '<key>:<kind>:<isoWeek>'), иначе ≤ 15 → «нижняя зона» — не чаще раза в
+ * 28 дней (ключ '<key>:lo:<YYYY-MM-DD>').
  */
-import { cross_, makeAction_, type FxAction, type FxPoint } from '../domain/fx';
+import { cross_, FLAT_REL, makeAction_, type FxAction, type FxNow, type FxPoint } from '../domain/fx';
 import { isoWeek } from '../domain/dates';
 import type { FxHistory, FxProvider } from '../fx/provider';
 import { FxUnavailable } from '../fx/provider';
 import type { ExchangeRow, ProfileRow, ScopedRepo } from '../db/repo';
-import { fmtMoney, fmtPct } from '../bot/format';
+import { fmtMoney } from '../bot/format';
 import { todayInTz } from '../bot/parse';
 import type { ReplyMarkup } from '../telegram/client';
 
@@ -24,6 +25,8 @@ export const FX_HISTORY_DAYS = 180;
 /** Пороги алертов — CONFIG.FX_ALERTS из Config.gs. */
 export const FX_ALERT_HIGH = 85;
 export const FX_ALERT_LOW = 15;
+/** «Курс низкий» — новость один раз, а не каждую неделю затяжного падения. */
+export const FX_LOW_COOLDOWN_DAYS = 28;
 export const FX_DISCLAIMER =
   'Статистическая модель (перцентиль + тренд + волатильность). Не является инвестиционной рекомендацией.';
 const MAX_PAIRS = 6;
@@ -175,19 +178,30 @@ export async function buildAnalysis(
   };
 }
 
+const VERDICT_ICON: Record<FxNow['verdict'], string> = { good: '🟢', ok: '⚪️', bad: '🔴' };
+const DAY_LABEL: Record<number, string> = { 1: 'вчера' };
+/** «к вчера −0.1% · 7 дн −1.5% · …»; без истории — «—». */
+function changesLine(n: FxNow): string {
+  const parts = n.changes.map((c) => {
+    const v = c.pct === null ? '—' : `${c.pct > 0 ? '+' : c.pct < 0 ? '−' : ''}${Math.abs(c.pct).toFixed(1)}%`;
+    return `${DAY_LABEL[c.days] ?? `${c.days} дн`} ${v}`;
+  });
+  return `к курсу: ${parts.join(' · ')}`;
+}
+
 /** Порт renderText из FXAnalytics.gs (валюта курса — вторая часть label). */
 export function renderFxText(a: FxAnalysis): string {
   if (!a.ok) return '💱 ' + (a.note ?? 'Нет данных по валютным парам.');
   const L = ['💱 <b>Валютный анализ</b> · ' + a.generated_at];
   for (const x of a.actions) {
-    const arrow = x.change30d_pct >= 0 ? '▲' : '▼';
     const ccy = x.label.split('→')[1]?.trim() ?? 'USD';
     L.push(`${x.emoji} <b>${x.label}</b> (${x.purpose}): <b>${fmtMoney(x.current, ccy)}</b>`);
-    L.push(
-      `     ${arrow} ${x.change30d_pct >= 0 ? '+' : ''}${fmtPct(x.change30d_pct / 100)} за 30д` +
-        ` · ${x.percentile}-й перцентиль · RSI ${x.rsi14} · тренд ${x.trend_up ? 'вверх' : 'вниз'}`,
-    );
-    L.push(`     ➜ <b>${x.signal_text}</b>`);
+    L.push(`     ${VERDICT_ICON[x.now.verdict]} <b>Сейчас:</b> ${x.now.text}`);
+    L.push(`     ${changesLine(x.now)}`);
+    L.push(`     За месяц: ${fmtMoney(x.now.min30, ccy)} – ${fmtMoney(x.now.max30, ccy)}`);
+    L.push(`     ➜ <b>За полгода:</b> ${x.signal_text}`);
+    if (x.reverse_hint) L.push(`     ↩️ ${x.reverse_hint}`);
+    L.push(`     ${x.percentile}-й перцентиль · RSI ${x.rsi14} · тренд ${x.trend_up ? 'вверх' : 'вниз'}`);
     L.push(
       `     Прогноз 30д: ${x.forecast30d.low} – ${x.forecast30d.high} (±σ, модель)` +
         (x.signal === 'split' ? ' — вторую половину меняйте по графику' : ''),
@@ -260,10 +274,19 @@ export async function checkFxAlerts(
   const sent: string[] = [];
   for (const x of analysis.actions) {
     if (!alertKeys.has(x.key)) continue; // v1: eur_usd/«база» — без пушей
-    const kind = x.percentile >= FX_ALERT_HIGH ? 'hi' : x.percentile <= FX_ALERT_LOW ? 'lo' : null;
+    // курс полгода стоит на месте (привязка): перцентиль скачет от копеек — не пишем
+    if ((x.max - x.min) / x.current < FLAT_REL) continue;
+    // «меняйте» важнее «подождите»: лучший курс месяца в низкой зоне — local, не lo
+    const kind =
+      x.percentile >= FX_ALERT_HIGH ? 'hi' : x.now.local_high ? 'local' : x.percentile <= FX_ALERT_LOW ? 'lo' : null;
     if (!kind) continue;
-    // Кулдаун ISO-неделя на пару и тип — повторный тик не шлёт повтор.
-    const claimKey = `${x.key}:${kind}:${week}`;
+    // Кулдаун: hi/local — ISO-неделя, lo — 28 дней; повторный тик не шлёт повтор.
+    const day = now.toISOString().slice(0, 10);
+    if (kind === 'lo') {
+      const lastDay = await repo.lastFxLowDay(x.key);
+      if (lastDay && Date.parse(day) - Date.parse(lastDay) < FX_LOW_COOLDOWN_DAYS * 86400_000) continue;
+    }
+    const claimKey = `${x.key}:${kind}:${kind === 'lo' ? day : week}`;
     const claim = await repo.claimReminder('fx', claimKey);
     if (claim.meta.changes !== 1) continue;
     const ccy = x.label.split('→')[1]?.trim() ?? 'USD';
@@ -273,9 +296,15 @@ export async function checkFxAlerts(
           `Курс ${fmtMoney(x.current, ccy)} — ${x.percentile}-й перцентиль за ${FX_HISTORY_DAYS} дней (RSI ${x.rsi14}).\n` +
           `Хороший момент обменять ${x.label.split('→')[0]!.trim()} на ${ccy} (${x.purpose}).\n\n` +
           `${x.signal_text}\n/fx — детали`
+        : kind === 'local'
+          ? `🟢 <b>Лучший курс за месяц ${x.emoji} ${x.label}</b>\n` +
+            `Курс ${fmtMoney(x.current, ccy)}; за месяц был ${fmtMoney(x.now.min30, ccy)} – ${fmtMoney(x.now.max30, ccy)}.\n` +
+            `Если обмен нужен (${x.purpose}) — момент удачный. За полгода курс бывал выше, до ${fmtMoney(x.max, ccy)}.\n/fx — детали`
         : `🔴 <b>Курс ${x.emoji} ${x.label} в нижней зоне</b>\n` +
           `Перцентиль ${x.percentile}/100 — по возможности отложите конвертацию ` +
-          `(кроме регулярных платежей).\n/fx — детали`;
+          `(кроме регулярных платежей).\n` +
+          (x.reverse_hint ? `↩️ ${x.reverse_hint}.\n` : '') +
+          `Напомню не раньше чем через месяц, а если курс подрастёт — сообщу.\n/fx — детали`;
     try {
       await send(text, ALERT_MARKUP);
     } catch (e) {

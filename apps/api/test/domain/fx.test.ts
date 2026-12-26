@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  compare_,
   cross_,
   forecast_,
   makeAction_,
@@ -18,8 +19,46 @@ import {
   type FxPoint,
 } from '../../src/domain/fx';
 
-const pts = (vs: number[]): FxPoint[] => vs.map((v, i) => ({ date: `2026-01-${String(i + 1).padStart(2, '0')}`, v }));
+const pts = (vs: number[]): FxPoint[] => vs.map((v, i) => ({ date: new Date(Date.UTC(2026, 0, i + 1)).toISOString().slice(0, 10), v }));
 const close = (a: number, b: number, eps = 1e-9) => expect(Math.abs(a - b)).toBeLessThanOrEqual(eps);
+
+describe('compare_ — «как сейчас»', () => {
+  /** n дней подряд до 2026-06-30 включительно; f(i) — курс, i = дней назад. */
+  const days = (n: number, f: (ago: number) => number): FxPoint[] =>
+    Array.from({ length: n }, (_, k) => {
+      const ago = n - 1 - k;
+      return { date: new Date(Date.UTC(2026, 5, 30) - ago * 86400_000).toISOString().slice(0, 10), v: f(ago) };
+    });
+  it('изменения считаются по датам, а не по индексу: пропуски дней не сдвигают опору', () => {
+    const s = days(120, (ago) => 100 + ago).filter((p) => p.date !== '2026-06-23' && p.date !== '2026-06-22');
+    const c = compare_(s, 1);
+    expect(c.as_of).toBe('2026-06-30');
+    expect(c.changes.map((x) => x.days)).toEqual([1, 7, 30, 90]);
+    expect(c.changes[0]!.pct).toBe(-1); // 100/101
+    expect(c.changes[1]!.pct).toBe(-8.3); // 23-го и 22-го нет → 21-е: 100/109
+    expect(c.changes[2]!.pct).toBe(-23.1); // 100/130
+    expect(c.verdict).toBe('bad');
+  });
+  it('короткая история → null, а не выдуманное число', () => {
+    expect(compare_(days(40, (a) => 100 - a), 100).changes[3]!.pct).toBeNull();
+  });
+  it('отскок на падающем курсе → good + повод для пуша, но с оговоркой про полгода', () => {
+    const c = compare_(days(180, (a) => (a === 0 ? 105 : 100 + a * 0.1)), 40);
+    expect(c.verdict).toBe('good');
+    expect(c.local_high).toBe(true);
+    expect(c.text).toContain('бывал выше');
+  });
+  it('курс стоит на месте → нейтрально и без пуша', () => {
+    const c = compare_(days(180, () => 87.48), 100);
+    expect(c.verdict).toBe('ok');
+    expect(c.local_high).toBe(false);
+    expect(c.text).toContain('стоит на месте');
+  });
+  it('низ месяца при высоком полугодии — не «плохо»; середина — «обычный»', () => {
+    expect(compare_(days(60, (a) => 100 + a), 75).verdict).toBe('ok');
+    expect(compare_(days(60, (a) => (a === 0 ? 115 : 100 + a)), 50).text).toContain('Обычный');
+  });
+});
 
 describe('cross_', () => {
   it('перемножает только совпадающие даты', () => {

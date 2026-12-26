@@ -447,6 +447,17 @@ export interface FxActionItem {
   forecast7d: FxForecast;
   forecast30d: FxForecast;
   series: number[]; // последние ≤90 закрытий — для спарклайна
+  now: {
+    as_of: string;
+    changes: { days: number; pct: number | null }[];
+    min30: number;
+    max30: number;
+    pct30: number;
+    verdict: 'good' | 'ok' | 'bad';
+    text: string;
+    local_high: boolean;
+  };
+  reverse_hint: string | null;
 }
 export interface FxAnalysisData {
   ok: boolean;

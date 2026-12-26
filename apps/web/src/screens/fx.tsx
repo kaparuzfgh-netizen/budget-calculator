@@ -50,6 +50,14 @@ const SIGNAL_CLASS: Record<FxActionItem['signal'], string> = {
   hold: 'text-red-400',
 };
 
+const VERDICT_CLASS: Record<FxActionItem['now']['verdict'], string> = {
+  good: 'text-emerald-400',
+  ok: '',
+  bad: 'text-red-400',
+};
+const fmtChange = (p: number | null): string =>
+  p === null ? '—' : `${p > 0 ? '+' : p < 0 ? '−' : ''}${Math.abs(p).toFixed(1)}%`;
+
 export function FxScreen({ api, nav, onFatal }: ScreenProps) {
   const q = useData(() => api.get<FxScreenData>('/api/tma/fx'), onFatal, []);
   const [showAdd, setShowAdd] = useState(false);
@@ -126,20 +134,38 @@ function PairCard({ a }: { a: FxActionItem }) {
         </span>
         <span class="text-2xl font-semibold">{fmtRate(a.current)}</span>
       </div>
-      <div class={`${rowCls} mt-1`}>
+      <p class={`mt-1 text-[14px] font-medium ${VERDICT_CLASS[a.now.verdict]}`}>{a.now.text}</p>
+      <div class="mt-2 grid grid-cols-4 gap-2">
+        {a.now.changes.map((c) => (
+          <div key={c.days}>
+            <div class={mutedCls}>{c.days === 1 ? 'Ко вчера' : `${c.days} дн`}</div>
+            <div class={`text-[14px] ${!c.pct ? '' : c.pct > 0 ? 'text-emerald-400' : 'text-red-400'}`}>{fmtChange(c.pct)}</div>
+          </div>
+        ))}
+      </div>
+      <div class={`${rowCls} mt-2`}>
+        <span class={mutedCls}>За месяц</span>
+        <span class={mutedCls}>
+          {fmtRate(a.now.min30)} – {fmtRate(a.now.max30)}
+        </span>
+      </div>
+      <p class="mt-2 text-[13px]">
+        <span class={mutedCls}>За полгода: </span>
+        <span class={SIGNAL_CLASS[a.signal]}>{a.signal_text}</span>
+      </p>
+      {a.reverse_hint && <p class={`${mutedCls} mt-1`}>↩️ {a.reverse_hint}</p>}
+      <div class={`${rowCls} mt-2`}>
         <span class={`${mutedCls} flex items-center gap-1`}>
-          {a.change30d_pct >= 0 ? (
+          {a.trend_up ? (
             <TrendingUp size={13} strokeWidth={1.5} class="text-emerald-400" />
           ) : (
             <TrendingDown size={13} strokeWidth={1.5} class="text-red-400" />
           )}
-          {a.change30d_pct >= 0 ? '+' : ''}
-          {a.change30d_pct.toFixed(1)}% за 30д · {a.percentile}-й перцентиль
+          {a.percentile}-й перцентиль
         </span>
-        <span class={mutedCls}>RSI {a.rsi14}</span>
-      </div>
-      <div class={`${rowCls} mt-2`}>
-        <span class={`font-medium ${SIGNAL_CLASS[a.signal]}`}>{a.signal_text}</span>
+        <span class={mutedCls}>
+          RSI {a.rsi14} · курс на {fmtDay(a.now.as_of)}
+        </span>
       </div>
       <div class={`${rowCls} mt-2`}>
         <span class={mutedCls}>Прогноз 30д</span>
@@ -148,7 +174,7 @@ function PairCard({ a }: { a: FxActionItem }) {
         </span>
       </div>
       <div class={`${rowCls} mt-1`}>
-        <span class={mutedCls}>{a.purpose}</span>
+        <span class={mutedCls}>{a.purpose} · полгода</span>
         <span class={mutedCls}>
           {fmtRate(a.min)} – {fmtRate(a.max)}
         </span>

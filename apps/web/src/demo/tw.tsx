@@ -1,6 +1,6 @@
 /**
  * tw.tsx — демо-просмотр НАСТОЯЩИХ экранов Mini App в обычном браузере:
- * `?demo=home|week|income|profile|categories` рендерит реальный экран
+ * `?demo=home|week|income|profile|categories|fx` рендерит реальный экран
  * поверх stub-Api (фикстуры из ./mock.ts) и stub-Nav. Без Telegram и auth;
  * загружается dynamic import'ом — в прод-бандл не попадает.
  * Мутации применяются к фикстурам в памяти — формы и тоглы «живые».
@@ -18,7 +18,8 @@ import { IncomeScreen } from '../screens/income';
 import { PlanScreen } from '../screens/plan';
 import { ProfileScreen } from '../screens/profile';
 import { CategoriesScreen } from '../screens/categories';
-import { CATEGORIES, COMMITMENTS, EXPENSES, INCOME, OVERVIEW, PLAN, PROFILE, UPCOMING, tempoWeek } from './mock';
+import { FxScreen } from '../screens/fx';
+import { CATEGORIES, COMMITMENTS, EXPENSES, FX, INCOME, OVERVIEW, PLAN, PROFILE, UPCOMING, tempoWeek } from './mock';
 
 // сценарий темпа: ?demo=home&pace=low|ok|over; вариант графика: &chart=line|thermo|gauge|heat
 const PACE_LABELS = { low: 'мало', ok: 'средне', over: 'перебор' } as const;
@@ -212,6 +213,7 @@ const stubApi: Api = {
       '/api/tma/plan': PLAN,
       '/api/tma/expenses': EXPENSES,
       '/api/tma/income': INCOME,
+      '/api/tma/fx': FX,
       '/api/tma/profile': PROFILE,
       '/api/tma/commitments': COMMITMENTS,
       '/api/tma/categories': all
@@ -265,7 +267,7 @@ const stubApi: Api = {
 
 // ── stub Nav + оболочка ──
 
-const SCREENS = ['home', 'week', 'income', 'plan', 'profile', 'categories'] as const;
+const SCREENS = ['home', 'week', 'income', 'plan', 'profile', 'categories', 'fx'] as const;
 type DemoName = (typeof SCREENS)[number];
 
 function DemoApp({ name }: { name: string }) {
@@ -307,6 +309,8 @@ function DemoApp({ name }: { name: string }) {
       <ProfileScreen {...props} />
     ) : name === 'categories' ? (
       <CategoriesScreen {...props} />
+    ) : name === 'fx' ? (
+      <FxScreen {...props} />
     ) : (
       <div>
         <h1 class="mb-3 text-xl font-semibold tracking-tight">Демо-экраны</h1>

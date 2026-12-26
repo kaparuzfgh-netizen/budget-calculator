@@ -15,6 +15,15 @@ export function remindersRepo({ db, userId }: Ctx) {
         .bind(userId, kind, key)
         .run();
     },
+    /** Дата последнего алерта «курс низкий» по паре (ключ '<pair>:lo:<YYYY-MM-DD>'; старые недельные ключи не в счёт). */
+    async lastFxLowDay(pair: string): Promise<string | null> {
+      const prefix = `${pair}:lo:`;
+      const r = await db
+        .prepare("SELECT MAX(key) AS k FROM reminder_log WHERE user_id = ? AND kind = 'fx' AND substr(key, 1, ?) = ? AND key NOT LIKE '%-W%'")
+        .bind(userId, prefix.length, prefix)
+        .first<{ k: string | null }>();
+      return r?.k?.slice(prefix.length) ?? null;
+    },
     /**
      * Дневной лимит vision-скриншотов (A2-9): занятые слоты — одним SELECT,
      * свободный — одним claim (ключ '<YYYY-MM-DD>:<n>', n = 1..limit).

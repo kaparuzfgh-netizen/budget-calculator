@@ -113,8 +113,10 @@ Cloudflare (миграция v1→v2 завершена шагом 9 — legacy-
     без флага фото провайдеру не уходит. Провайдеры: Gemini (`GEMINI_API_KEY`,
     модель `GEMINI_MODEL`, дефолт `gemini-3.5-flash-lite`) → резерв Groq
     (`GROQ_API_KEY`, `GROQ_MODEL`). Лимит 20 скринов/день, фото ≤10 МБ.
-17. **FX (шаг 8):** алерты по перцентилю (≥85 hi / ≤15 lo, кулдаун —
-    ISO-неделя через `claimReminder('fx', …)`); флаг
+17. **FX (шаг 8, T12):** алерты (`checkFxAlerts`): перцентиль ≥85 → `hi`, иначе лучший
+    курс месяца → `local` (оба — раз в ISO-неделю), иначе ≤15 → `lo` (раз в 28 дней);
+    размах за полгода <0,5% — молчим. «Как сейчас» — `compare_` (`domain/fx.ts`, поле
+    `now`): сравнение по ДАТАМ, не по индексу. `signal_` (эталоны v1) не менять. Флаг
     `profiles.fx_alerts_enabled` (DEFAULT 1). Журнал обменов — `exchanges`,
     rate/market_rate в единицах to за 1 from.
 

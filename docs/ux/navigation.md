@@ -318,7 +318,7 @@ flowchart TD
 | LOAN_ADD_DUE | prompt | 2 | LOANS | `[✖ Отмена]` → LOANS; кнопка `[Без срока]` |
 | LOAN_ADD_NOTE | prompt | 2 | LOANS | `[✖ Отмена]` → LOANS; кнопка `[Пропустить]`; сохранено → LOANS |
 | INVEST | result | 1 | HOME | `[🏠 Меню]`; итог и доли портфеля, ввод позиций — в Mini App; `/invest` |
-| FX_HUB | menu | 1 | HOME | `[🏠 Меню]`; `[📒 Журнал]` `[➕ Записать]`; `/fx` |
+| FX_HUB | menu | 1 | HOME | `[🏠 Меню]`; `[📒 Журнал]` `[➕ Записать]`; `/fx`, `/now` |
 | FX_LIST | menu | 2 | FX_HUB | `[← Назад] [🏠 Меню]`; строки обменов → FX_ITEM + `[➕ Записать]` |
 | FX_ITEM | menu | 3 | FX_LIST | `[← Назад] [🏠 Меню]`; `[✏️ Суммы] [📅 Дата] [📝 Заметка] [🗑]` |
 | FX_DEL | confirm | 4 | FX_ITEM | `[Да] [✖ Отмена]` → FX_ITEM; «Да» → FX_LIST |

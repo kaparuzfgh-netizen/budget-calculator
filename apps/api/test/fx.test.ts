@@ -199,7 +199,9 @@ describe('renderFxText', () => {
     const t = renderFxText(a);
     expect(t).toContain('💱 <b>Валютный анализ</b> · 2026-04-20 12:00');
     expect(t).toContain('EUR → RUB');
-    expect(t).toContain('▲ +');
+    expect(t).toContain('Сейчас:</b> Высокий и за месяц, и за полгода');
+    expect(t).toContain('вчера +0.4% · 7 дн +3.0%');
+    expect(t).toContain('90 дн —'); // истории всего 40 дней
     expect(t).toContain('100-й перцентиль');
     expect(t).toContain('RSI 100');
     expect(t).toContain('конвертируйте сейчас');
@@ -219,7 +221,7 @@ describe('renderFxText', () => {
 describe('checkFxAlerts / runFxAlerts', () => {
   const profile = { income_currency: 'EUR', living_currency: 'RUB', base_currency: 'USD', fx_alerts_enabled: 1, timezone: 'UTC' } as never;
   const pairs = fxPairDefs(profile, []);
-  const hi = async (pct: number): Promise<FxAnalysis> => ({
+  const hi = async (pct: number, local_high = false): Promise<FxAnalysis> => ({
     ok: true,
     generated_at: 'x',
     disclaimer: '',
@@ -231,6 +233,8 @@ describe('checkFxAlerts / runFxAlerts', () => {
         change30d_pct: 5, vol30d_pct: 3, trend_up: true,
         signal: 'convert', signal_text: 'Курс высокий — конвертируйте сейчас',
         forecast7d: { low: 1, mid: 1, high: 1 }, forecast30d: { low: 1, mid: 1, high: 1 }, series: [],
+        now: { as_of: '2026-04-20', changes: [{ days: 7, pct: 1 }], min30: 90, max30: 96.4, pct30: 100, verdict: 'good', text: 't', local_high },
+        reverse_hint: pct <= 30 ? 'Обратный обмен RUB → EUR сейчас выгоднее обычного' : null,
       },
     ],
   });
@@ -262,10 +266,39 @@ describe('checkFxAlerts / runFxAlerts', () => {
     const s = await checkFxAlerts(repo, await hi(10), pairs, send, now);
     expect(s).toEqual(['eur_rub:lo']);
     expect(got[0]).toContain('нижней зоне');
+    expect(got[0]).toContain('Обратный обмен RUB → EUR');
+    // затяжное падение: через неделю и 27 дней — тишина, через 28 — снова
+    const at = (d: number) => new Date(now.getTime() + d * 86400_000);
+    expect(await checkFxAlerts(repo, await hi(10), pairs, send, at(7))).toEqual([]);
+    expect(await checkFxAlerts(repo, await hi(10), pairs, send, at(27))).toEqual([]);
+    expect(await checkFxAlerts(repo, await hi(10), pairs, send, at(28))).toEqual(['eur_rub:lo']);
     // eur_usd — alerts:false
     const usdAction = await hi(95);
     usdAction.actions[0]!.key = 'eur_usd';
     expect(await checkFxAlerts(repo, usdAction, pairs, send, now)).toEqual([]);
+  });
+
+  it('курс полгода стоит на месте → никаких пушей, даже при 100-м перцентиле', async () => {
+    const { uid } = await onboarded(620007);
+    const flat = await hi(100, true);
+    Object.assign(flat.actions[0]!, { current: 87.48, min: 87.44, max: 87.48 });
+    expect(await checkFxAlerts(scoped(env.DB, uid), flat, pairs, async () => {}, new Date('2026-04-20T12:00:00Z'))).toEqual([]);
+  });
+
+  it('лучший курс месяца → local даже в низкой зоне; раз в неделю; ≥85 остаётся hi', async () => {
+    const { uid } = await onboarded(620006);
+    const repo = scoped(env.DB, uid);
+    const got: string[] = [];
+    const send = async (t: string) => void got.push(t);
+    const now = new Date('2026-04-20T12:00:00Z');
+    // старый недельный ключ прежней версии не мешает
+    await repo.claimReminder('fx', 'eur_rub:lo:2026-W16');
+    expect(await repo.lastFxLowDay('eur_rub')).toBeNull();
+    expect(await checkFxAlerts(repo, await hi(10, true), pairs, send, now)).toEqual(['eur_rub:local']);
+    expect(got[0]).toContain('Лучший курс за месяц');
+    expect(got[0]).toContain('бывал выше');
+    expect(await checkFxAlerts(repo, await hi(10, true), pairs, send, now)).toEqual([]);
+    expect(await checkFxAlerts(repo, await hi(90, true), pairs, send, now)).toEqual(['eur_rub:hi']);
   });
 
   it('сбой отправки → claim снят, следующий прогон шлёт снова', async () => {
