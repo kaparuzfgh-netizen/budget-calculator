@@ -24,6 +24,7 @@ export const LIMITS = {
   maxLoans: 100, // P2-2: открытые займы (closed_at IS NULL)
   maxHoldings: 50, // T3a: позиции ручного инвест-портфеля
   maxTradesPerHolding: MAX_TRADES_PER_HOLDING, // T3d1: журнал сделок позиции
+  maxTransferOptions: 20, // T13a: способы перевода
   maxNote: 200,
   maxName: 60,
   clientIdMax: 64,

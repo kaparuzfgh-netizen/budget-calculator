@@ -27,6 +27,7 @@ import { registerTmaProfile } from '../tma/profile';
 import { registerTmaDebts } from '../tma/debts';
 import { registerTmaHoldings } from '../tma/holdings';
 import { registerTmaTrades } from '../tma/trades';
+import { registerTmaTransfers } from '../tma/transfers';
 import { registerTmaFx } from '../tma/fx';
 import { registerTmaHousehold } from '../tma/household';
 import { registerTmaVision } from '../tma/vision';
@@ -213,6 +214,7 @@ export function createRouter(deps: RouterDeps = {}) {
   registerTmaDebts(app, tmaAuth, fxProvider);
   registerTmaHoldings(app, tmaAuth, fxProvider, pricesFor);
   registerTmaTrades(app, tmaAuth);
+  registerTmaTransfers(app, tmaAuth, fxProvider);
   registerTmaFx(app, tmaAuth, fxProvider);
   registerTmaHousehold(app, tmaAuth, fxProvider);
   // Скриншот банка из Mini App — те же ключи/фетч, что и у бота

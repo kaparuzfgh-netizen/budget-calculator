@@ -38,7 +38,7 @@ flowchart TD
     REPO["db/repo.ts<br/>scoped(env.DB, user_id) — каждый запрос<br/>с WHERE user_id = ?"]
     FX["fx/service.ts → fx/frankfurter.ts<br/>getFxRates: кэш D1 (fx_rates, 6ч)"]
     PRICES["prices/service.ts → prices/providers.ts → coingecko.ts / moex.ts<br/>getQuotes: кэш D1 (price_quotes, TTL 15 мин)"]
-    D1[("D1 «budget-companion»<br/>SQLite, 27 таблиц")]
+    D1[("D1 «budget-companion»<br/>SQLite, 28 таблиц")]
     SPA[("Workers Static Assets<br/>apps/web/dist — SPA-fallback")]
     CRON["scheduled()<br/>crons: 0 * * * * (каждый час UTC)"]
   end
@@ -145,11 +145,12 @@ JWT; невалидный JWT → 401 на любом `/api/tma/*`; токено
 
 ## Слой данных (D1)
 
-27 таблиц, миграции `apps/api/migrations/0001–0027` — **иммутабельны**: изменения
+28 таблиц, миграции `apps/api/migrations/0001–0028` — **иммутабельны**: изменения
 только новыми файлами `NNNN_name.sql`; применение —
 `wrangler d1 migrations apply DB [--local|--remote]` (в `npm run release`
 уже встроено, при провале миграций деплой не идёт).
 Миграция 0027: стирает ранее сохранённые `users.display_name` (имена не храним), структура не меняется.
+Миграция 0028: новая таблица `transfer_options` (способы перевода, T13a); другие таблицы не меняются.
 
 | Таблица | Миграция | Назначение |
 |---------|----------|------------|
@@ -180,6 +181,7 @@ JWT; невалидный JWT → 401 на любом `/api/tma/*`; токено
 | `holding_trades` | 0026 | Журнал покупок/продаж позиции (T3d1): `side` `buy`/`sell`, `is_initial` (начальная запись старой позиции), `traded_on` (`YYYY-MM-DD`, plaintext), `source_key` (`tma:<client_id>` / `init:<holding_id>`, уникален в пределах `user_id`); `quantity`, `amount` (с комиссией), `note` — `enc1:`, десятичные строки; индекс `(user_id, holding_id, traded_on, id)` |
 | `price_quotes` | 0024 | Глобальный кэш котировок автоцен (T3b): `source`, `asset_id` (id монеты CoinGecko), `vs_currency`, `price` (десятичная строка), `as_of` (время котировки у провайдера), `fetched_at` (для TTL 15 мин); PK `(source, asset_id, vs_currency)`; **без `user_id`** и без шифрования — не пользовательские данные; доступ — `priceRepo`, вне scoped |
 | `price_provider_state` | 0024 | Состояние провайдера цен (по `source`): `blocked_until` — пауза после сбоя (429 → 10 мин, 401/403 → 6 ч, прочее → 2 мин), `last_status` — HTTP-код без тела ответа; глобальная, вне scoped |
+| `transfer_options` | 0028 | Способы перевода (T13a): `corridor` — id направления из реестра `domain/corridors.ts` (без CHECK: новые направления без миграции); `name`, `rate_source`, `manual_rate`, `fee_pct`, `fee_min_minor`, `fee_fixed_minor` — `enc1:`; `rate_on`, `fee_side` (`send`/`receive`; NULL — комиссия не указана), `fee_checked_on` (NULL — комиссия не указана, это не 0), `source_key` (`tma:<client_id>`, уникален в пределах `user_id`) — plaintext; не больше 20 на пользователя. Введённая сумма и результаты расчёта не хранятся |
 
 **Правила:**
 
@@ -222,7 +224,7 @@ JWT; невалидный JWT → 401 на любом `/api/tma/*`; токено
 - **Блокировка ручных правок:** при наличии сделок `PATCH /api/tma/holdings/:id` с `quantity`/`invested`/`avg_price`/`currency` → 409 `trades_locked`. Название, тикер, цена, заметка и ставка правятся как раньше.
 - Маршруты (`tma/trades.ts`, регистрация — `http/router.ts`, все за `tmaAuth`): `GET /api/tma/holdings/:id/trades` (сделки, результат по каждой продаже, `limit`); `POST /api/tma/holdings/:id/trades` (`side`, `quantity`, `amount` — строками; `traded_on` — не позже сегодня, по умолчанию сегодня; `client_id` — идемпотентность; 201 или `duplicate: true`); `DELETE /api/tma/holdings/:id/trades/:tradeId`. Схема строгая (`strict`): `user_id` и `holding_id` из тела не принимаются. Чужая позиция или сделка → 404.
 - **Приватность:** `quantity`, `amount`, `note` сделок — `enc1:` (`FIELDS`, `holding_trades`); по ним нет WHERE и SQL-агрегатов. Партнёру по household сделки и позиции не отдаются (`householdSummary` их не содержит). Сделки не уходят во внешние провайдеры цен.
-- **Экспорт и удаление:** `/export` — `schema_version: 10`, раздел `holding_trades` (служебные `source_key` и `trade_rev` не экспортируются). `/delete_me` удаляет `holding_trades` раньше `holdings`; удаление позиции убирает и её сделки.
+- **Экспорт и удаление:** `/export` — `schema_version: 10` (с T13a — 11, раздел `transfer_options`), раздел `holding_trades` (служебные `source_key` и `trade_rev` не экспортируются). `/delete_me` удаляет `holding_trades` раньше `holdings`; удаление позиции убирает и её сделки.
 - Бот сделок не ведёт; `/invest` показывает число закрытых позиций («Закрытых: N»). В Mini App — форма «Покупка/Продажа» (`apps/web/src/screens/invest-trade.tsx`).
 - Тесты: `test/domain/trades.test.ts` (свёртка, средняя цена, 8 знаков), `test/trades.test.ts` (шифрование, «A не видит и не пишет сделки B», гонки, блокировки, лимит, экспорт, бот).
 
@@ -260,6 +262,18 @@ JWT; невалидный JWT → 401 на любом `/api/tma/*`; токено
 **Приватность.** На MOEX уходят только SECID бумаг (и рынок в пути запроса) и строка поиска пользователя. Имена позиций, суммы, количества и `user_id` — нет.
 
 **Условия использования.** Данные отложенные (15 минут), используются для личного некоммерческого учёта. Перед любым коммерческим использованием перечитать «Порядок использования биржевой информации» (https://fs.moex.com/files/7064/46216) и, вероятно, заключить договор с биржей.
+
+## Переводы (T13a): «сколько дойдёт»
+
+Калькулятор в Mini App (экран «Переводы», открывается с «💱 Курсы»). Внешних запросов нет: курс и комиссия вводятся вручную.
+
+- `domain/corridors.ts` — реестр направлений `CORRIDORS`: `id`, `from`/`to` (страна и валюта), `enabled`, `rateOp` (`divide` / `multiply`), `sources` (сейчас `['manual']`). Сейчас включено `KG_KGS-RU_RUB`. `corridorById`, `enabledCorridors`. Новое направление — строка в реестре и подписи в web; миграции и маршруты не меняются.
+- `domain/transfer.ts` — чистые функции на BigInt без I/O, без знания стран и валют: `transferQuote` (режим «при отправке» — комиссия из суммы, остаток округления уходит в комиссию; «из полученного» — комиссия из суммы, которая дойдёт), статусы варианта `ok`, `fee_unknown`, `fee_exceeds_amount`, `out_of_range`, `rate_missing`; `transferLoss` — потеря против справочного курса; `isOffReference` — курс отличается больше чем на 15%; `isStale` — курс старше 3 дней, комиссия старше 30; `pickBest` — метка «лучший» только при двух и более сравнимых вариантах.
+- `services/transfers.ts` — `quoteTransfers`: варианты направления + справочный курс (`getFxRates` по паре валют; при сбое курсов расчёт идёт без потери, `reference: null`) → ответ `POST /api/tma/transfers/quote`. Пометки: `rate_stale`, `rate_off`, `fee_stale`.
+- `tma/transfers.ts` — `GET`/`POST`/`PATCH`/`DELETE /api/tma/transfers`, `POST /api/tma/transfers/quote`; регистрация — `http/router.ts`. Сумма приходит в теле запроса и не попадает в URL, логи или БД.
+- `db/scoped/transfers.ts` — репозиторий `scoped(user.id)`; шифрование — `FIELDS.transfer_options` (`db/crypto.ts`).
+- `/export` — `schema_version: 11`, раздел `transfer_options` (`source_key` не экспортируется); `/delete_me` очищает таблицу.
+- Тесты: `test/domain/transfer.test.ts`, `test/transfers.test.ts` (шифрование, «A не видит B», эталонный расчёт, сбой курсов, лимит 20, экспорт).
 
 ## Топология деплоя
 

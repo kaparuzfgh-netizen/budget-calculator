@@ -485,6 +485,59 @@ export interface FxScreenData {
   exchanges: ExchangeItem[];
 }
 
+// ── переводы /api/tma/transfers* (T13a) ──
+
+export interface TransferCorridor {
+  id: string;
+  from: { country: string; ccy: string };
+  to: { country: string; ccy: string };
+  enabled: boolean;
+  /** divide — курс «отдаваемой за 1 получаемую»; multiply — наоборот. */
+  rateOp: 'divide' | 'multiply';
+}
+export type TransferFeeSide = 'send' | 'receive';
+export interface TransferOption {
+  id: number;
+  corridor: string;
+  name: string;
+  rate: { source: string; value: string | null; on: string | null };
+  /** null — комиссия не указана (это не ноль). */
+  fee: {
+    side: TransferFeeSide;
+    pct: string | null;
+    min_minor: number | null;
+    fixed_minor: number | null;
+    checked_on: string;
+  } | null;
+}
+export interface TransfersData {
+  corridors: TransferCorridor[];
+  items: TransferOption[];
+  limit: number;
+  disclaimer: string;
+}
+export interface TransferQuoteItem {
+  id: number;
+  status: 'ok' | 'fee_unknown' | 'fee_exceeds_amount' | 'out_of_range' | 'rate_missing';
+  rate: string | null;
+  rate_on: string | null;
+  checked_at: string | null;
+  fee_minor: number | null;
+  fee_ccy: string | null;
+  received_minor: number | null;
+  /** Только при неизвестной комиссии: сумма до вычета, не «дойдёт». */
+  before_fee_minor: number | null;
+  loss_minor: number | null;
+  loss_pct: number | null;
+  notes: ('rate_stale' | 'rate_off' | 'fee_stale')[];
+  best: boolean;
+}
+export interface TransferQuote {
+  amount_minor: number;
+  reference: { rate: string; as_of: string | null; stale: boolean } | null;
+  items: TransferQuoteItem[];
+}
+
 // ── vision /api/tma/vision/analyze ──
 
 /** Строка истории трат, распознанная на скриншоте (major units, как у API). */

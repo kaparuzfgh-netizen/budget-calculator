@@ -20,6 +20,8 @@ import { ProfileScreen } from './screens/profile';
 import { DebtAddScreen, DebtsScreen, DebtScreen } from './screens/debts';
 import { LoanAddScreen, LoansScreen, LoanScreen } from './screens/loans';
 import { FxScreen } from './screens/fx';
+import { TransfersScreen } from './screens/transfers';
+import { TransferFormScreen } from './screens/transfers-form';
 import { ReportScreen } from './screens/report';
 import { CategoriesScreen } from './screens/categories';
 import { InvestScreen } from './screens/invest';
@@ -43,6 +45,8 @@ export type Route =
   | { id: 'loan'; loanId: number }
   | { id: 'loan-add' }
   | { id: 'fx' }
+  | { id: 'transfers' }
+  | { id: 'transfer-form'; optionId?: number }
   | { id: 'report' }
   | { id: 'categories' }
   | { id: 'invest' }
@@ -146,6 +150,12 @@ export function App({ api, name, onFatal }: { api: Api; name: string | null; onF
       break;
     case 'fx':
       screen = <FxScreen {...props} />;
+      break;
+    case 'transfers':
+      screen = <TransfersScreen {...props} />;
+      break;
+    case 'transfer-form':
+      screen = <TransferFormScreen {...props} {...(top.optionId !== undefined ? { optionId: top.optionId } : {})} />;
       break;
     case 'report':
       screen = <ReportScreen {...props} />;

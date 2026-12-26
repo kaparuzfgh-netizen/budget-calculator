@@ -13,6 +13,8 @@ import type {
   Overview,
   PlanData,
   Profile,
+  TransferQuote,
+  TransfersData,
   Upcoming,
   WeekStatus,
 } from '../api';
@@ -367,4 +369,32 @@ export const FX: FxScreenData = {
     "disclaimer": "Статистическая модель. Не является инвестиционной рекомендацией."
   },
   "exchanges": []
+};
+
+/** «Переводы»: выдуманные способы и пример расчёта на списание 10 000 сомов. */
+const agoIso = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+export const TRANSFERS: TransfersData = {
+  corridors: [
+    { id: 'KG_KGS-RU_RUB', from: { country: 'KG', ccy: 'KGS' }, to: { country: 'RU', ccy: 'RUB' }, enabled: true, rateOp: 'divide' },
+  ],
+  items: [
+    { id: 1, corridor: 'KG_KGS-RU_RUB', name: 'Способ с комиссией при отправке', rate: { source: 'manual', value: '1.11', on: agoIso(0) }, fee: { side: 'send', pct: '1', min_minor: 5000, fixed_minor: null, checked_on: agoIso(2) } },
+    { id: 2, corridor: 'KG_KGS-RU_RUB', name: 'Из полученного', rate: { source: 'manual', value: '1.11', on: agoIso(8) }, fee: { side: 'receive', pct: '1', min_minor: null, fixed_minor: null, checked_on: agoIso(2) } },
+    { id: 3, corridor: 'KG_KGS-RU_RUB', name: 'Без комиссии', rate: { source: 'manual', value: '1.13', on: agoIso(0) }, fee: { side: 'send', pct: null, min_minor: null, fixed_minor: null, checked_on: agoIso(1) } },
+    { id: 4, corridor: 'KG_KGS-RU_RUB', name: 'Комиссию не знаю', rate: { source: 'manual', value: '1.09', on: agoIso(0) }, fee: null },
+  ],
+  limit: 20,
+  disclaimer: 'Это расчёт по вашим данным, не рекомендация. Курс и надёжность сервиса мы не проверяем.',
+};
+
+const quoteBase = { checked_at: null, before_fee_minor: null, notes: [], best: false };
+export const TRANSFER_QUOTE: TransferQuote = {
+  amount_minor: 1000000,
+  reference: { rate: '1.066', as_of: agoIso(0), stale: false },
+  items: [
+    { ...quoteBase, id: 1, status: 'ok', rate: '1.11', rate_on: agoIso(0), fee_minor: 9901, fee_ccy: 'KGS', received_minor: 891981, loss_minor: 46105, loss_pct: 4.9, best: true },
+    { ...quoteBase, id: 2, status: 'ok', rate: '1.11', rate_on: agoIso(8), fee_minor: 9009, fee_ccy: 'RUB', received_minor: 891891, loss_minor: 46195, loss_pct: 4.9, notes: ['rate_stale'] },
+    { ...quoteBase, id: 3, status: 'ok', rate: '1.13', rate_on: agoIso(0), fee_minor: 0, fee_ccy: 'KGS', received_minor: 884955, loss_minor: 53131, loss_pct: 5.7 },
+    { ...quoteBase, id: 4, status: 'fee_unknown', rate: '1.09', rate_on: agoIso(0), fee_minor: null, fee_ccy: null, received_minor: null, before_fee_minor: 917431, loss_minor: null, loss_pct: null },
+  ],
 };

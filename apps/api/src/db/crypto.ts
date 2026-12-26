@@ -126,6 +126,7 @@ export const FIELDS: FieldsSpec = {
   loan_events: { amount_minor: 'num' },
   holdings: { name: 'str', ticker: 'str', quantity: 'str', avg_price: 'str', invested: 'str', price: 'str', amount_minor: 'num', rate: 'num', note: 'str', realized_minor: 'num' },
   holding_trades: { quantity: 'str', amount: 'str', note: 'str' },
+  transfer_options: { name: 'str', rate_source: 'str', manual_rate: 'str', fee_pct: 'str', fee_min_minor: 'num', fee_fixed_minor: 'num' },
   exchanges: { amount_from_minor: 'num', amount_to_minor: 'num', rate: 'num', note: 'str' },
   conversation_state: { data: 'str' },
   categories: { name: 'str', emoji: 'str' },

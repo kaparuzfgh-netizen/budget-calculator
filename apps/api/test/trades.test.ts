@@ -344,7 +344,7 @@ describe('удаление и экспорт', () => {
     expect(await n(a.uid)).toBe(0);
     expect(await n(b.uid)).toBe(2);
   });
-  it('export: schema_version 10, holding_trades без source_key, holdings без trade_rev', async () => {
+  it('export: schema_version 11, holding_trades без source_key, holdings без trade_rev', async () => {
     const a = await user(1);
     const hid = await mk(a.token);
     await trade(a.token, hid, sell('0.5', '30000', { client_id: 'x' }));
@@ -353,7 +353,7 @@ describe('удаление и экспорт', () => {
       holding_trades: Record<string, unknown>[];
       holdings: Record<string, unknown>[];
     };
-    expect(ex.schema_version).toBe(10);
+    expect(ex.schema_version).toBe(11);
     expect(ex.holding_trades).toHaveLength(2);
     expect('source_key' in ex.holding_trades[0]!).toBe(false);
     expect(ex.holding_trades[1]!.quantity).toBe('0.5');

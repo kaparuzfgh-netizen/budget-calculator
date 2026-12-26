@@ -9,6 +9,7 @@ import type { debtsRepo } from './debts';
 import type { loansRepo } from './loans';
 import type { holdingsRepo } from './holdings';
 import type { exchangesRepo } from './exchanges';
+import type { transfersRepo } from './transfers';
 import type { categoriesRepo } from './categories';
 
 /** Источники для экспорта: композиция остальных частей (без this между модулями). */
@@ -19,13 +20,14 @@ export type DataSources = ReturnType<typeof profileRepo> &
   ReturnType<typeof loansRepo> &
   ReturnType<typeof holdingsRepo> &
   ReturnType<typeof exchangesRepo> &
+  ReturnType<typeof transfersRepo> &
   ReturnType<typeof categoriesRepo>;
 
 export function userDataRepo({ db, userId }: Ctx, r: DataSources) {
   return {
     /** /export — только собственные строки пользователя, без секретов/хэшей. */
     async exportUserData() {
-      const [profile, commitments, commitPays, commitChanges, expenses, income, debts, debtEvents, loans, loanEvents, exchanges, categories, holdings, trades] =
+      const [profile, commitments, commitPays, commitChanges, expenses, income, debts, debtEvents, loans, loanEvents, exchanges, categories, holdings, trades, transfers] =
         await Promise.all([
           r.getProfile(),
           r.listCommitments(false),
@@ -41,6 +43,7 @@ export function userDataRepo({ db, userId }: Ctx, r: DataSources) {
           r.listCategories(true),
           r.listHoldings(),
           db.prepare('SELECT * FROM holding_trades WHERE user_id = ? ORDER BY id').bind(userId).all<TradeRow>().then((r) => decRows('holding_trades', r)),
+          r.listTransferOptions(),
         ]);
       const strip = <T extends Record<string, unknown>>(r: T) => {
         const { source_key, trade_rev, ...rest } = r; // идемпотентность и версия CAS не экспортируем
@@ -49,7 +52,7 @@ export function userDataRepo({ db, userId }: Ctx, r: DataSources) {
         return rest;
       };
       return {
-        schema_version: 10,
+        schema_version: 11,
         exported_at: new Date().toISOString(),
         profile: profile ? strip(profile as unknown as Record<string, unknown>) : null,
         commitments: commitments.results.map((c) => strip(c as unknown as Record<string, unknown>)),
@@ -65,6 +68,7 @@ export function userDataRepo({ db, userId }: Ctx, r: DataSources) {
         categories: categories.results.map((x) => strip(x as unknown as Record<string, unknown>)),
         holdings: holdings.results.map((x) => strip(x as unknown as Record<string, unknown>)),
         holding_trades: trades.results.map((x) => strip(x as unknown as Record<string, unknown>)),
+        transfer_options: transfers.results.map((x) => strip(x as unknown as Record<string, unknown>)),
       };
     },
     /**
@@ -80,6 +84,7 @@ export function userDataRepo({ db, userId }: Ctx, r: DataSources) {
         'categories',
         'holding_trades',
         'holdings',
+        'transfer_options',
         'loan_events',
         'loans',
         'exchanges',

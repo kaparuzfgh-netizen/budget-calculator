@@ -243,3 +243,22 @@ export interface TradeRow {
   source_key: string | null;
   created_at: string;
 }
+
+/** Способ перевода пользователя (0028). Курс и процент — десятичные строки; fee_side NULL — комиссия не указана. */
+export interface TransferOptionRow {
+  id: number;
+  user_id: number;
+  corridor: string;
+  name: string;
+  rate_source: string;
+  manual_rate: string | null;
+  rate_on: string | null;
+  fee_side: 'send' | 'receive' | null;
+  fee_pct: string | null;
+  fee_min_minor: number | null;
+  fee_fixed_minor: number | null;
+  fee_checked_on: string | null;
+  source_key: string | null;
+  created_at: string;
+  updated_at: string;
+}

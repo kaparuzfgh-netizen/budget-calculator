@@ -36,7 +36,7 @@ const cb = (id: number, data: string) =>
 beforeAll(() => applyD1Migrations(env.DB, env.TEST_MIGRATIONS));
 beforeEach(async () => {
   sent.length = 0; docs.length = 0;
-  for (const t of ['conversation_state', 'loan_events', 'loans', 'debt_events', 'debts', 'income_entries', 'weekly_expenses', 'categories', 'commitment_changes', 'commitment_payments', 'commitments', 'profiles', 'consents', 'reminder_log', 'audit_log', 'processed_updates', 'invites', 'household_members', 'households', 'exchanges', 'users'])
+  for (const t of ['conversation_state', 'loan_events', 'loans', 'debt_events', 'debts', 'income_entries', 'weekly_expenses', 'categories', 'commitment_changes', 'commitment_payments', 'commitments', 'profiles', 'consents', 'reminder_log', 'audit_log', 'processed_updates', 'invites', 'household_members', 'households', 'exchanges', 'transfer_options', 'users'])
     await env.DB.prepare(`DELETE FROM ${t}`).run();
 });
 async function onboarded(tgId: number) {
@@ -51,7 +51,7 @@ async function onboarded(tgId: number) {
 }
 /** Таблицы с данными пользователя; audit_log и kb_removed в reminder_log остаются (системное) (PRAGMA/sqlite_master в workerd D1 запрещены — список статичен по миграциям). */
 function userIdTables(): string[] {
-  return ['consents', 'profiles', 'commitments', 'commitment_changes', 'commitment_payments', 'weekly_expenses', 'categories', 'income_entries', 'debts', 'debt_events', 'loans', 'loan_events', 'exchanges', 'conversation_state', 'holdings', 'holding_trades'];
+  return ['consents', 'profiles', 'commitments', 'commitment_changes', 'commitment_payments', 'weekly_expenses', 'categories', 'income_entries', 'debts', 'debt_events', 'loans', 'loan_events', 'exchanges', 'conversation_state', 'holdings', 'holding_trades', 'transfer_options'];
 }
 
 describe('/export', () => {
@@ -98,7 +98,7 @@ describe('/export', () => {
       exchanges: { from_ccy: string; note: string; user_id: number }[];
       schema_version: number;
     };
-    expect(j.schema_version).toBe(10);
+    expect(j.schema_version).toBe(11);
     expect(j.profile.user_id).toBe(uidA);
     expect(j.commitments.map((c) => c.name)).toEqual(['A-тайное']);
     expect(j.commitment_payments).toHaveLength(1);

@@ -11,6 +11,7 @@ import {
   NotebookText,
   Pencil,
   Plus,
+  Send,
   Trash2,
   TrendingDown,
   TrendingUp,
@@ -82,9 +83,14 @@ export function FxScreen({ api, nav, onFatal }: ScreenProps) {
         <h1 class="flex items-center gap-2 text-xl font-semibold tracking-tight">
           <ArrowLeftRight size={20} strokeWidth={1.5} class="text-sky-400" /> Курсы
         </h1>
-        <button type="button" class={smBtnCls} onClick={() => setShowAdd(!showAdd)}>
-          <Plus size={14} strokeWidth={1.5} /> Записать
-        </button>
+        <div class="flex gap-2">
+          <button type="button" class={smBtnCls} onClick={() => nav.push({ id: 'transfers' })}>
+            <Send size={14} strokeWidth={1.5} /> Переводы
+          </button>
+          <button type="button" class={smBtnCls} onClick={() => setShowAdd(!showAdd)}>
+            <Plus size={14} strokeWidth={1.5} /> Записать
+          </button>
+        </div>
       </div>
 
       {showAdd && <ExchangeAddForm api={api} done={done} />}

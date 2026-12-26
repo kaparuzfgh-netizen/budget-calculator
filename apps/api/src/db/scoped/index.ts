@@ -18,6 +18,7 @@ import { debtsRepo } from './debts';
 import { loansRepo } from './loans';
 import { holdingsRepo } from './holdings';
 import { tradesRepo } from './trades';
+import { transfersRepo } from './transfers';
 import { conversationRepo } from './conversation';
 import { userDataRepo } from './userdata';
 
@@ -41,6 +42,7 @@ export function scoped(db: Env['DB'], userId: number) {
     ...loansRepo(c),
     ...holdingsRepo(c),
     ...tradesRepo(c),
+    ...transfersRepo(c),
     ...conversationRepo(c),
   };
   return { ...parts, ...userDataRepo(c, parts) };

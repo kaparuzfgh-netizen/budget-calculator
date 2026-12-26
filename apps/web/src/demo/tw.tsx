@@ -19,7 +19,9 @@ import { PlanScreen } from '../screens/plan';
 import { ProfileScreen } from '../screens/profile';
 import { CategoriesScreen } from '../screens/categories';
 import { FxScreen } from '../screens/fx';
-import { CATEGORIES, COMMITMENTS, EXPENSES, FX, INCOME, OVERVIEW, PLAN, PROFILE, UPCOMING, tempoWeek } from './mock';
+import { TransfersScreen } from '../screens/transfers';
+import { TransferFormScreen } from '../screens/transfers-form';
+import { CATEGORIES, COMMITMENTS, EXPENSES, FX, INCOME, OVERVIEW, PLAN, PROFILE, TRANSFER_QUOTE, TRANSFERS, UPCOMING, tempoWeek } from './mock';
 
 // сценарий темпа: ?demo=home&pace=low|ok|over; вариант графика: &chart=line|thermo|gauge|heat
 const PACE_LABELS = { low: 'мало', ok: 'средне', over: 'перебор' } as const;
@@ -214,6 +216,7 @@ const stubApi: Api = {
       '/api/tma/expenses': EXPENSES,
       '/api/tma/income': INCOME,
       '/api/tma/fx': FX,
+      '/api/tma/transfers': TRANSFERS,
       '/api/tma/profile': PROFILE,
       '/api/tma/commitments': COMMITMENTS,
       '/api/tma/categories': all
@@ -224,6 +227,11 @@ const stubApi: Api = {
   },
   post: <T,>(path: string, body?: unknown): Promise<T> => {
     console.log('[demo] POST', path, body);
+    // расчёт в демо не считается: всегда пример на 10 000 (сумма подставляется из формы)
+    if (path === '/api/tma/transfers/quote') {
+      const amount = (body as { amount: number }).amount;
+      return Promise.resolve({ ...TRANSFER_QUOTE, amount_minor: Math.round(amount * 100) }) as Promise<T>;
+    }
     applyPost(path, (body ?? {}) as Record<string, unknown>);
     return Promise.resolve({ ok: true }) as Promise<T>;
   },
@@ -267,7 +275,7 @@ const stubApi: Api = {
 
 // ── stub Nav + оболочка ──
 
-const SCREENS = ['home', 'week', 'income', 'plan', 'profile', 'categories', 'fx'] as const;
+const SCREENS = ['home', 'week', 'income', 'plan', 'profile', 'categories', 'fx', 'transfers', 'transfer-form'] as const;
 type DemoName = (typeof SCREENS)[number];
 
 function DemoApp({ name }: { name: string }) {
@@ -311,6 +319,10 @@ function DemoApp({ name }: { name: string }) {
       <CategoriesScreen {...props} />
     ) : name === 'fx' ? (
       <FxScreen {...props} />
+    ) : name === 'transfers' ? (
+      <TransfersScreen {...props} />
+    ) : name === 'transfer-form' ? (
+      <TransferFormScreen {...props} />
     ) : (
       <div>
         <h1 class="mb-3 text-xl font-semibold tracking-tight">Демо-экраны</h1>
@@ -331,6 +343,7 @@ function DemoApp({ name }: { name: string }) {
     <div class="mx-auto max-w-md px-4 pb-10 pt-6">
       <p class="mb-4 text-[11px] uppercase tracking-wider text-zinc-600">
         demo · {name} — данные из demo/mock.ts
+        {name === 'transfers' && ' · расчёт — пример на 10 000'}
       </p>
       {name === 'home' && (
         <div class="mb-4 space-y-1 text-[11px] text-zinc-500">
